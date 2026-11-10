@@ -1,0 +1,13 @@
+[project]
+name = "Lithophane-Studio"
+version = "1.0.0"
+description = "OrcaSlicer plugin that turns a photo into a lithophane: a thin printed relief whose thickness carries the tone when lit from behind, with a filament light model, several forms and a backlit preview."
+requires-python = ">=3.12"
+readme = "docs/PLUGIN.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "OrcaSlicer Plugin Factory" }]
+dependencies = []
+
+[tool.orcaslicer]
+package = "lithophane_studio"
