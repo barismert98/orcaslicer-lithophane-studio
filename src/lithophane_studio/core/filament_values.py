@@ -18,3 +18,17 @@ STRETCH = 1.0  # 1 is a plain exponential; a measured curve can come out lower
 # How far light spreads sideways inside the plastic, as a Gaussian sigma in millimeters.
 SCATTER_BASE_MM = 0.10  # at zero thickness
 SCATTER_PER_MM = 0.15  # added per millimeter of plastic crossed
+
+# Color mode: ordinary cyan, magenta and yellow PLA printed in thin layers over the white above.
+# Light lost per millimeter for red, green and blue. Each color passes its own hue and blocks the
+# other two: cyan blocks red, magenta green, yellow blue. Ordinary PLA carries more pigment than a
+# translucent one, so it blocks harder and also dims the hues it passes; the color layers are kept
+# thin for that. Guessed, not measured: the color strip's fit returns measured triples.
+COLOR_VALUES_ARE_MEASURED = False
+COLOR_SOURCE_NOTE = (
+    "These color light values are estimates for ordinary cyan, magenta and yellow PLA over white. "
+    "Colors depend a lot on the filament, so print the color strip first and measure your own."
+)
+CYAN_ATTENUATION_RGB = (9.0, 2.0, 1.2)
+MAGENTA_ATTENUATION_RGB = (1.5, 9.0, 2.5)
+YELLOW_ATTENUATION_RGB = (0.8, 2.0, 9.0)

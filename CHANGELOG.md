@@ -1,5 +1,52 @@
 # Changelog
 
+## 2.2.1
+- On a curved panel with a hanging loop or strap slot, the tab now says that OrcaSlicer warns about a floating cantilever there, because the opening's top prints as a curved bridge, and that Round tab avoids it.
+- New logo: the lit window with the pine, in the blue, cream and coral shared by the plugin family.
+
+## 2.2.0
+- In color mode, the prime tower and the 0.2 mm first layer are now rows with Apply too, instead of warnings only.
+- Color mode checked inside OrcaSlicer: the color lithophane reaches the plate as four parts on AMS slots 1 to 4 and slices.
+
+## 2.1.0
+- "Print settings to change": with a lithophane on the plate, the tab lists the walls and infill that would spoil it, each with its value now, the value it needs and why.
+- Apply asks first, naming the process preset and the change, then changes the preset. Save the preset in OrcaSlicer to keep it.
+- A setting the lithophane carries itself is never changed for you: its row says to change it on the object.
+- The list needs no input and only shows settings that would actually change something.
+
+## 2.0.0
+- Color mode: a backlit color lithophane from thin layers of ordinary cyan, magenta and yellow PLA under a white relief, for an AMS. Turning it on picks 0.08 mm layers.
+- Each color pixel takes the mix of color layers and white thickness closest to its color.
+- The model arrives as four parts, each set to its AMS slot, and the tab shows the order to load them.
+- Layers per color and the color pixel size can be set.
+- A color preview, and the filament changes with the time they add.
+- A color strip, and typed readings of it that replace the color estimates. The tab asks for the strip first.
+- Checks for the 0.2 mm first layer and the prime tower in color mode.
+
+## 1.3.0
+- Keyring options shared with the other keychain plugins: none, hole in the corner, hole inside, round tab, hanging loop and strap slot, with a 4, 5 or 6 mm hole on the left, right or top.
+- Every keyring hole keeps 3 mm of plastic around it and away from the picture.
+- Round, chamfered or sharp corners on square and rectangle frames.
+- "Make it a keychain" now adds a round tab on top, which suits every keychain shape.
+- Settings saved by older versions open with their loop mapped to the new keyring choices.
+
+## 1.2.0
+- An estimated print time next to the filament.
+- Curved panels and lamps always print upright; lying flat is for flat panels only.
+- Sizes, frame, contrast, gamma and light loss are checked, and a wrong value shows a message instead of stopping the preview.
+- A lamp with a frame under 3 mm leaves out its base ring and says so, instead of refusing to build.
+- The lamp's size field reaches as far as the plate allows.
+- Keychain shapes keep a frame of at least 1 mm, so their parts stay joined.
+- Shapes with several lower points, such as the star, stand on separate pads, so no closed window is left above the foot.
+- The preview dims after an error, and shapes a form cannot use are grayed out.
+- Clearer note about which light fits a lamp.
+
+## 1.1.0
+- Keyring hole, as well as the hanging loop.
+- Eight keychain frame shapes: heart, star, flower, cloud, drop, shield, bone and paw.
+- A button that sets the usual keychain size, hole and flat printing.
+- The preview of a flat print shows its whole layers.
+
 ## 1.0.0
 - Photo to thickness through a filament light model with automatic tone preparation.
 - Closed meshes for flat, curved and cylinder forms in the print orientation, with six frame shapes and a built-in foot.

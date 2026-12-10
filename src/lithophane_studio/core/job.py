@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import replace
 
-from . import optics, preview, relief, shape
+from . import color, keychain, keyring, keyring_outline, optics, preview, relief, shape
 
 MAX_PRINT = 240.0  # mm on an X1 Carbon, leaving room for the purge and exclusion areas
 PREVIEW_LONG_SIDE = 240  # samples: the first pass, quick enough to follow a slider
@@ -21,6 +21,36 @@ NO_MATERIAL = 0  # in the thickness map; real thickness starts at 1
 RELIEF_OUTSIDE, RELIEF_INSIDE = "outside", "inside"
 RELIEF_SIDES = (RELIEF_OUTSIDE, RELIEF_INSIDE)
 DEFAULT_BASE_RING = True  # it also gives a lamp its wide first layer, so it stays on unless turned off
+MIN_SIZE = 20.0  # mm of picture; smaller than this the frame and the keyring leave almost no picture
+MAX_FLAT_SIZE = 230.0  # mm a picture field accepts; the full check with frame and foot is _check_fits
+MAX_FRAME = 15.0  # mm
+MIN_KEYCHAIN_FRAME = 1.0  # mm: thinner, the separate parts of a heart or a paw no longer join into one piece
+MIN_KEYRING_FRAME = keyring_outline.MIN_KEYRING_FRAME  # mm: keeps the keyring hole's 3 mm wall clear of the picture
+# The loop choice of version 1.2.0 and earlier, as the shared keyring kinds closest to what it made.
+LEGACY_LOOPS = {"none": keyring.NONE, "hanging": keyring.LOOP, "keyring": keyring.TAB}
+# What the tab's other number fields accept, as (lowest, highest).
+NUMBER_LIMITS = {
+    "frame": (0.0, MAX_FRAME),
+    "contrast": (0.5, 2.5),
+    "gamma": (0.5, 2.0),
+    "attenuation": (0.2, 4.0),
+}
+LABELS = {"attenuation": "Filament light loss", "color_layers": "Color layers", "color_pixel": "Color pixel size"}
+# Print time in minutes = per_path * grams / layer height + per_layer * layers + fixed.
+# Grams over layer height follows the length of line laid down. The numbers are fitted to OrcaSlicer 2.5.0
+# slices of eleven designs on the X1 Carbon profile with the settings this plugin stores on the object:
+# upright prints land within about 5 percent, prints lying flat within about 15 percent.
+PRINT_TIME_MODEL = {
+    relief.UPRIGHT: (0.475, 0.0184, 6.5),
+    relief.FLAT_PRINT: (0.30, 0.0, 9.6),
+}
+
+# A color print changes filament about once on every layer of the color bands that holds a color, plus once
+# back to white above them. Each change on the X1 Carbon purges and wipes on the prime tower; this is a rough
+# figure to be refitted from a sliced color print.
+MINUTES_PER_FILAMENT_CHANGE = 1.5
+COLOR_NAMES = ("cyan", "magenta", "yellow")
+DEFAULT_COLOR_SLOTS = [1, 2, 3, 4]  # white, cyan, magenta, yellow
 
 
 def default_params() -> dict:
@@ -44,17 +74,35 @@ def default_params() -> dict:
         "relief_side": RELIEF_OUTSIDE,
         "base_ring": DEFAULT_BASE_RING,
         "ring_opening": design.ring_opening,
-        "hanger": design.hanger,
+        "keyring": design.keyring,
+        "hole_size": design.hole_size,
+        "position": design.position,
+        "corners": keyring.DEFAULT_CORNERS,
+        "corner_radius": keyring.DEFAULT_CORNER_RADIUS,
+        "color_mode": False,
+        "color_layers": color.DEFAULT_LAYERS,
+        "color_pixel": color.DEFAULT_PIXEL,
+        "color_slots": list(DEFAULT_COLOR_SLOTS),
+        "color_values": None,
     }
 
 
 def opening_params(saved) -> dict:
-    """Defaults with any saved value on top; options from an older version are ignored."""
+    """Defaults with any saved value on top; old option names are mapped and unknown ones ignored."""
     params = default_params()
-    for key, value in (saved or {}).items():
+    for key, value in _shared_names(saved or {}).items():
         if key in params:
             params[key] = value
     return params
+
+
+def _shared_names(saved: dict) -> dict:
+    """Maps the shared keyring module's old names, then this plugin's own loop choice, to today's names."""
+    saved = keyring.renamed(saved)
+    if "loop" in saved:
+        saved.setdefault("keyring", LEGACY_LOOPS.get(saved["loop"], keyring.NONE))
+        del saved["loop"]
+    return saved
 
 
 def _filament(attenuation: float) -> optics.Filament:
@@ -63,11 +111,34 @@ def _filament(attenuation: float) -> optics.Filament:
     return optics.Filament(base.name, tuple(value * ratio for value in base.attenuation_rgb), base.stretch)
 
 
+def _label(key: str) -> str:
+    return LABELS.get(key, key.replace("_", " ").capitalize())
+
+
 def _number(params: dict, key: str) -> float:
     try:
-        return float(params[key])
+        value = float(params[key])
     except (TypeError, ValueError):
-        raise ValueError(f"{key.replace('_', ' ').capitalize()} is not a number") from None
+        raise ValueError(f"{_label(key)} is not a number") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{_label(key)} is not a number")
+    if key in NUMBER_LIMITS:
+        low, high = NUMBER_LIMITS[key]
+        if not low <= value <= high:
+            raise ValueError(f"{_label(key)} must be between {low:g} and {high:g}")
+    return value
+
+
+def _size(params: dict, key: str, label: str) -> float:
+    value = _number(params, key)
+    if value < MIN_SIZE:
+        raise ValueError(f"{label} must be at least {MIN_SIZE:g} mm")
+    return value
+
+
+def size_limits() -> dict:
+    """What the size fields accept: a lamp's width is the distance around it, so it reaches much further."""
+    return {"min": MIN_SIZE, "flat_max": MAX_FLAT_SIZE, "around_max": math.floor(MAX_PRINT * math.pi)}
 
 
 def _choice(params: dict, key: str, options: tuple) -> str:
@@ -84,7 +155,12 @@ def _check_fits(design: relief.Design) -> None:
         width, height = art_width + 2 * design.frame, art_height + 2 * design.frame
     if width > MAX_PRINT:
         raise ValueError(f"This is too wide for the printer: {width:.0f} mm, at most {MAX_PRINT:.0f} mm")
-    extra = (design.foot_height if design.has_foot else 0.0) + (relief.HANGER_EXTRA_HEIGHT if design.hanger else 0.0)
+    extra = design.foot_height if design.has_foot else 0.0
+    if design.keyring != keyring.NONE:
+        left, right, bottom, top = relief.build_domain(design)[0].extents()
+        width, height, extra = right - left, top - bottom, 0.0
+        if width > MAX_PRINT:
+            raise ValueError(f"This is too wide for the printer: {width:.0f} mm, at most {MAX_PRINT:.0f} mm")
     if height + extra > MAX_PRINT:
         raise ValueError(f"This is too tall for the printer: {height + extra:.0f} mm, at most {MAX_PRINT:.0f} mm")
 
@@ -92,20 +168,41 @@ def _check_fits(design: relief.Design) -> None:
 def design_from(raw: dict) -> relief.Design:
     params = opening_params(raw)
     form = _choice(params, "form", FORMS)
-    chosen_shape = shape.RECTANGLE if form == relief.CYLINDER else _choice(params, "shape", shape.SHAPES)
-    orientation = _choice(params, "orientation", ORIENTATIONS)
+    in_color = bool(params["color_mode"])
+    if in_color and form != relief.FLAT_PANEL:
+        raise ValueError("Color prints are flat panels lying on the plate. Pick the flat panel form.")
+    chosen_shape = shape.RECTANGLE if form == relief.CYLINDER else _choice(params, "shape", shape.ALL_SHAPES)
+    # A bent panel lying on the plate would be an arch with nothing under it, so it always stands up.
+    orientation = _choice(params, "orientation", ORIENTATIONS) if form == relief.FLAT_PANEL else relief.UPRIGHT
+    if in_color:
+        orientation = relief.FLAT_PRINT  # the color bands are layers, so they need the print lying down
+    width = _size(params, "width", "Lamp width" if form == relief.CYLINDER else "Picture width")
+    # A shape with one size takes its height from its width, so a height left from another shape is ignored.
+    one_size = chosen_shape in shape_shares()
+    height = shape.art_size(chosen_shape, width, width)[1] if one_size else _size(params, "height", "Picture height")
+    frame = _number(params, "frame")
+    if chosen_shape in keychain.KEYCHAIN_SHAPES:
+        frame = max(frame, MIN_KEYCHAIN_FRAME)
+    chosen_keyring = params["keyring"] if form != relief.CYLINDER else keyring.NONE
+    if chosen_keyring != keyring.NONE:
+        frame = max(frame, MIN_KEYRING_FRAME)
+    corners = params["corners"] if keyring_outline.has_corners(chosen_shape) else keyring.SHARP
     design = relief.Design(
         shape=chosen_shape,
-        width=_number(params, "width"),
-        height=_number(params, "height"),
-        frame=_number(params, "frame"),
+        width=width,
+        height=height,
+        frame=frame,
         form=form,
         arc_degrees=_number(params, "arc_degrees"),
         orientation=orientation,
         relief_inside=_choice(params, "relief_side", RELIEF_SIDES) == RELIEF_INSIDE and orientation != relief.FLAT_PRINT,
         base_ring=form == relief.CYLINDER and bool(params["base_ring"]),
         ring_opening=_number(params, "ring_opening"),
-        hanger=form != relief.CYLINDER and bool(params["hanger"]),
+        keyring=chosen_keyring,
+        hole_size=_number(params, "hole_size"),
+        position=params["position"],
+        corners=corners,
+        corner_radius=_number(params, "corner_radius"),
         thin=_number(params, "thin"),
         thick=_number(params, "thick"),
         frame_thickness=max(_number(params, "thick") + relief.FRAME_EXTRA, relief.Design.frame_thickness),
@@ -122,12 +219,45 @@ def design_from(raw: dict) -> relief.Design:
     return design
 
 
+def color_from(raw: dict) -> tuple:
+    """The color settings and the palette, with measured light values in place of the estimates when given."""
+    params = opening_params(raw)
+    layers = _number(params, "color_layers")
+    if layers != int(layers):
+        raise ValueError("Color layers must be a whole number")
+    settings = color.ColorSettings(int(layers), _number(params, "color_pixel"))
+    settings.validate()
+    slots = params["color_slots"]
+    if not isinstance(slots, (list, tuple)) or not all(isinstance(slot, int) for slot in slots):
+        raise ValueError("Pick a filament slot for white, cyan, magenta and yellow")
+    base = color.DEFAULT_PALETTE
+    return settings, color.Palette(base.white, _measured_colors(params["color_values"], base.colors), tuple(slots))
+
+
+def _measured_colors(values, estimates: tuple) -> tuple:
+    if not values:
+        return estimates
+    measured = []
+    for name, estimate in zip(COLOR_NAMES, estimates):
+        triple = values.get(name) if isinstance(values, dict) else None
+        if not isinstance(triple, (list, tuple)) or len(triple) != color.COLOR_CHANNELS:
+            raise ValueError(f"The {name} light values need three numbers")
+        numbers = tuple(float(value) for value in triple)
+        if not all(math.isfinite(value) and value > 0 for value in numbers):
+            raise ValueError(f"The {name} light values must be positive numbers")
+        measured.append(optics.Filament(estimate.name, numbers))
+    return tuple(measured)
+
+
 def _fitted_ring(design: relief.Design) -> relief.Design:
-    """Keeps the light opening inside the lamp as its size changes; a lamp too narrow has no ring."""
+    """Keeps the light opening inside the lamp as its size changes.
+
+    A lamp too narrow for an opening, or with a frame too low to hold the ring, has no ring; the tab says so.
+    """
     if not design.base_ring:
         return design
     largest = design.inside_diameter() - 2 * relief.MIN_RING_LEDGE
-    if largest < relief.MIN_RING_OPENING:
+    if largest < relief.MIN_RING_OPENING or design.frame < relief.RING_HEIGHT:
         return replace(design, base_ring=False)
     return replace(design, ring_opening=min(max(design.ring_opening, relief.MIN_RING_OPENING), largest))
 
@@ -151,6 +281,16 @@ def preview_stages(design: relief.Design) -> list:
     return stages[1:] if stages[0].pitch == stages[1].pitch else stages
 
 
+def preview_layer_height(design: relief.Design):
+    """A print lying flat can only be whole layers thick, and the preview should show those steps."""
+    return design.layer_height if design.orientation == relief.FLAT_PRINT else None
+
+
+def shape_shares() -> dict:
+    """Height over width for every shape with one size, so the tab can crop the picture to match."""
+    return {name: shape.art_size(name, 1.0, 1.0)[1] for name in shape.ALL_SHAPES if name not in (shape.RECTANGLE, shape.OVAL, shape.ROUNDED_RECTANGLE)}
+
+
 def _foot_rows(field) -> int:
     middle = field.columns // 2
     return sum(1 for row in range(field.rows) if field.foot[field.index(middle, row)])
@@ -172,7 +312,7 @@ def _thickness_bytes(field, design: relief.Design, hidden_rows: int) -> bytes:
 
 def preview_payload(quick: relief.Design, field) -> dict:
     """The backlit picture and the thickness map of a preview field, both without the foot."""
-    rendered = preview.render(field, quick)
+    rendered = preview.render(field, quick, layer_height=preview_layer_height(quick))
     hidden = _foot_rows(field)
     height = field.rows - hidden
     return {
@@ -185,6 +325,32 @@ def preview_payload(quick: relief.Design, field) -> dict:
     }
 
 
+def color_preview_payload(design: relief.Design, color_plan, field, palette) -> dict:
+    """The backlit color picture and the thickness map; a print lying flat has no foot to hide."""
+    rendered = color.render_plan(design, color_plan, field, palette)
+    return {
+        "width": field.columns,
+        "height": field.rows,
+        "form": design.form,
+        "arc_degrees": design.arc_degrees,
+        "rgb": base64.b64encode(rendered.rgb).decode("ascii"),
+        "thickness": base64.b64encode(_thickness_bytes(field, design, 0)).decode("ascii"),
+    }
+
+
+def color_stats(design: relief.Design, color_plan, field) -> dict:
+    """The panel's numbers, with the color layers in use and the time the filament changes add."""
+    shown = stats(design, field)
+    used = sum(int(color_plan.counts[..., channel].max()) for channel in range(color.COLOR_CHANNELS))
+    changes = used + 1 if used else 0
+    shown.update({
+        "color_layers_used": used,
+        "filament_changes": changes,
+        "minutes": round(shown["minutes"] + changes * MINUTES_PER_FILAMENT_CHANGE),
+    })
+    return shown
+
+
 def stats(design: relief.Design, field) -> dict:
     """Printed size, and a material estimate from the thickness of every cell."""
     used = [vertex for vertex, flag in enumerate(field.used) if flag]
@@ -193,13 +359,23 @@ def stats(design: relief.Design, field) -> dict:
     cell_area = field.column_spacing * field.row_spacing
     volume = cell_area * sum(field.front[v] + field.back[v] for v in used)
     black = optics.black_level(design.filament, design.thin, design.thick)
+    grams = volume / CUBIC_MM_PER_CM3 * FILAMENT_DENSITY
     return {
         "width_mm": round(_printed_width(design, max(xs) - min(xs)), 1),
         "height_mm": round(max(ys) - min(ys), 1),
-        "grams": round(volume / CUBIC_MM_PER_CM3 * FILAMENT_DENSITY, 1),
+        "grams": round(grams, 1),
+        "minutes": round(print_minutes(design, grams, max(ys) - min(ys))),
         "contrast_ratio": round(1 / black, 1),
         "inside_mm": round(design.inside_diameter(), 1) if design.form == relief.CYLINDER else None,
+        "base_ring": design.base_ring,
     }
+
+
+def print_minutes(design: relief.Design, grams: float, upright_height: float) -> float:
+    """A rough print time from the filament and the number of layers; see PRINT_TIME_MODEL."""
+    per_path, per_layer, fixed = PRINT_TIME_MODEL[design.orientation]
+    layers = upright_height / design.layer_height if design.orientation == relief.UPRIGHT else 0.0
+    return per_path * grams / design.layer_height + per_layer * layers + fixed
 
 
 def _printed_width(design: relief.Design, lattice_width: float) -> float:

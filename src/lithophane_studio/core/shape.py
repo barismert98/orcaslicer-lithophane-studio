@@ -1,15 +1,18 @@
-"""Frame shapes: the outline of the art and of the base, as convex polygons around the origin.
+"""Frame shapes: the outline of the art and of the base, around the origin.
 
-Width and height always mean the art's bounding box, before the margin. Every shape is convex
-and mirrors across both axes, so a blob test is a list of half-planes and a sliced base's
-bounding-box center is the shape's center. A family plugin keeps its own copy of this module.
+Width and height always mean the art's bounding box, before the margin. The six family shapes
+are convex polygons; a family plugin keeps its own copy of this module. The keychain shapes
+are concave and live in keychain.py.
 """
 from __future__ import annotations
 
 import math
 
+from . import keychain
+
 SQUARE, CIRCLE, RECTANGLE, OVAL, ROUNDED_RECTANGLE, HEXAGON = "square", "circle", "rectangle", "oval", "rounded_rectangle", "hexagon"
 SHAPES = (SQUARE, CIRCLE, RECTANGLE, OVAL, ROUNDED_RECTANGLE, HEXAGON)  # the list and order the family plugins share
+ALL_SHAPES = SHAPES + keychain.KEYCHAIN_SHAPES
 FIXED_HEIGHT_SHARE = {SQUARE: 1.0, CIRCLE: 1.0, HEXAGON: math.sqrt(3) / 2}  # these have one size: height over width
 HEXAGON_SIDES = 6
 CURVE_SEGMENTS = 48  # a multiple of 8 puts vertices on both axes and the diagonals; the CLI refused 120
@@ -39,10 +42,34 @@ class Outline:
         """Whether the point is at least `clearance` inside every edge."""
         return all(nx * x + ny * y - offset >= clearance - EDGE_TOLERANCE for nx, ny, offset in self._edges)
 
+    def segments(self) -> list:
+        return list(zip(self.points, self.points[1:] + self.points[:1]))
+
+    def bounds(self) -> tuple:
+        xs = [x for x, _ in self.points]
+        ys = [y for _, y in self.points]
+        return min(xs), max(xs), min(ys), max(ys)
+
+    def nearest_boundary(self, x: float, y: float, rejected):
+        """The closest point on the edge that `rejected` accepts, or None if it refuses them all."""
+        best, best_distance = None, math.inf
+        for a, b in self.segments():
+            point = closest_on_segment(x, y, a, b)
+            distance = math.hypot(point[0] - x, point[1] - y)
+            if distance < best_distance and not rejected(point):
+                best, best_distance = point, distance
+        return best
+
     def extents(self) -> tuple:
         """Width, height and the width measured at 45 degrees, which tell a circle from a square."""
         sums = [x + y for x, y in self.points]
         return self.width, self.height, (max(sums) - min(sums)) / math.sqrt(2)
+
+
+def closest_on_segment(x: float, y: float, a: tuple, b: tuple) -> tuple:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    share = min(max(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0.0), 1.0)
+    return a[0] + dx * share, a[1] + dy * share
 
 
 def _inward_edge(a: tuple, b: tuple) -> tuple:
@@ -84,11 +111,15 @@ _BUILDERS = {SQUARE: _rectangle, RECTANGLE: _rectangle, CIRCLE: _ellipse, OVAL: 
 
 def art_size(name: str, width: float, height: float) -> tuple:
     """The art's real size: a shape with one size ignores a height left over from another shape."""
+    if name in keychain.KEYCHAIN_SHAPES:
+        return width, width * keychain.height_share(name)
     return (width, width * FIXED_HEIGHT_SHARE[name]) if name in FIXED_HEIGHT_SHARE else (width, height)
 
 
 def art_outline(name: str, width: float, height: float) -> Outline:
     real_width, real_height = art_size(name, width, height)
+    if name in keychain.KEYCHAIN_SHAPES:
+        return keychain.silhouette(name, real_width, real_height)
     return Outline(_BUILDERS[name](real_width / 2, real_height / 2))
 
 
@@ -103,5 +134,8 @@ def _shifted_outward(points: tuple, margin: float) -> list:
     return moved
 
 
-def base_outline(name: str, width: float, height: float, margin: float) -> Outline:
+def base_outline(name: str, width: float, height: float, margin: float):
+    if name in keychain.KEYCHAIN_SHAPES:
+        real_width, real_height = art_size(name, width, height)
+        return keychain.silhouette(name, real_width, real_height, margin)
     return Outline(_shifted_outward(art_outline(name, width, height).points, margin))

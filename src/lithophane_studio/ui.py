@@ -1,4 +1,7 @@
 """The page shown in the Lithophane Studio tab."""
+import json
+
+from .core import color, keychain, keyring, keyring_outline
 from .oneline_ui import CSS
 
 _PAGE = r"""<!doctype html>
@@ -26,8 +29,14 @@ _PAGE = r"""<!doctype html>
 .ol-slider-row[hidden] { display: none; }
 .ol-button:disabled { opacity: 0.5; cursor: default; }
 .ol-metric[hidden] { display: none; }
+.ol-shapes label:has(input:disabled) { opacity: 0.35; cursor: default; }
+.stale { opacity: 0.35; }
 #c.spins { cursor: ew-resize; touch-action: none; }
 .setting { display: flex; justify-content: space-between; gap: 8px; }
+.ol-card[hidden] { display: none; }
+.suggestion { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 6px 0; }
+.suggestion + .suggestion { border-top: 1px solid var(--ol-surface-2); }
+.suggestion .ol-muted { grid-column: 1 / -1; }
 .ol-field select { background: var(--orca-bg); }
 .wide-input { width: 160px; }
 @media (max-width: 1240px) {
@@ -62,6 +71,11 @@ _PAGE = r"""<!doctype html>
         <label><input type="radio" name="shape" value="rounded_rectangle" aria-label="Rounded rectangle"><i class="rounded_rectangle" aria-hidden="true"></i><span>Rounded</span></label>
         <label><input type="radio" name="shape" value="hexagon"><i class="hexagon" aria-hidden="true"><svg viewBox="0 0 14 14"><polygon points="1,7 4,1.8 10,1.8 13,7 10,12.2 4,12.2"/></svg></i><span>Hexagon</span></label>
       </fieldset>
+      <fieldset class="ol-shapes" id="keychainShapes">
+        <legend>Keychain shapes</legend>
+        <!--KEYCHAIN_SHAPES-->
+      </fieldset>
+      <button type="button" class="ol-button quiet" id="keychain" style="margin-bottom:10px">Make it a keychain</button>
       <label class="ol-field"><span id="widthLabel">Picture width</span> <span class="ol-input unit"><input id="width" type="number" step="1" min="20" max="230"><small>mm</small></span></label>
       <label class="ol-field" id="heightRow">Picture height <span class="ol-input unit"><input id="height" type="number" step="1" min="20" max="230"><small>mm</small></span></label>
       <div class="ol-slider-row"><label for="frame">Frame</label><input class="ol-slider" id="frame_slider" type="range" aria-label="Frame" min="0" max="15" step="0.5"><span class="ol-input unit"><input id="frame" type="number" min="0" max="15" step="0.5"><small>mm</small></span></div>
@@ -70,12 +84,43 @@ _PAGE = r"""<!doctype html>
       <h2>Form</h2>
       <label class="ol-field">Form <span class="ol-input wide-input"><select id="form"><option value="flat">Flat panel</option><option value="curved">Curved panel</option><option value="cylinder">Lamp cylinder</option></select></span></label>
       <div class="ol-slider-row" id="arcRow"><label for="arc_degrees">Curve</label><input class="ol-slider" id="arc_degrees_slider" type="range" aria-label="Curve" min="20" max="330" step="5"><span class="ol-input unit"><input id="arc_degrees" type="number" min="20" max="330" step="5"><small>deg</small></span></div>
-      <label class="ol-field">Print position <span class="ol-input wide-input"><select id="orientation"><option value="upright">Upright, finest detail</option><option value="lying">Lying flat</option></select></span></label>
+      <label class="ol-field">Print position <span class="ol-input wide-input"><select id="orientation"><option value="upright">Upright, finest detail</option><option value="lying">Lying flat, flat panels only</option></select></span></label>
       <label class="ol-field" id="reliefRow">Relief faces <span class="ol-input wide-input"><select id="relief_side"><option value="outside">Outward</option><option value="inside">Inward, smooth outside</option></select></span></label>
       <label class="ol-field" id="ringRow">Base ring for a light <input id="base_ring" type="checkbox"></label>
       <label class="ol-field" id="openingRow">Light opening <span class="ol-input unit"><input id="ring_opening" type="number" step="1" min="10" max="200"><small>mm</small></span></label>
-      <div class="ol-muted" id="openingNote" style="margin-bottom:6px">Pick a light wider than the opening that fits the room inside.</div>
-      <label class="ol-field" id="hangerRow">Hanging loop <input id="hanger" type="checkbox"></label>
+      <div class="ol-muted" id="openingNote" style="margin-bottom:6px">Use a light wider than the opening and narrower than the room inside.</div>
+      <div class="ol-muted" id="ringNote" style="margin-bottom:6px" hidden>This lamp has no base ring: it needs a frame of at least 3 mm and room inside for a 10 mm opening.</div>
+      <label class="ol-field" id="keyringRow">Keyring <span class="ol-input wide-input"><select id="keyring"><!--KEYRING_OPTIONS--></select></span></label>
+      <label class="ol-field" id="holeRow">Hole size <span class="ol-input wide-input"><select id="hole_size"><!--HOLE_OPTIONS--></select></span></label>
+      <label class="ol-field" id="positionRow">Position <span class="ol-input wide-input"><select id="position"><!--POSITION_OPTIONS--></select></span></label>
+      <div class="ol-muted" id="loopNote" style="margin-bottom:6px" hidden>On a curved panel the top of this opening prints as a curved bridge, so OrcaSlicer warns about a floating cantilever. Round tab avoids it.</div>
+      <label class="ol-field" id="cornersRow">Corners <span class="ol-input wide-input"><select id="corners"><!--CORNER_OPTIONS--></select></span></label>
+      <label class="ol-field" id="radiusRow">Corner radius <span class="ol-input unit"><input id="corner_radius" type="number" step="0.5" min="0" max="6"><small>mm</small></span></label>
+    </div>
+    <div class="ol-card" id="colorCard">
+      <h2>Color</h2>
+      <label class="ol-field">Print in color <input id="color_mode" type="checkbox"></label>
+      <div class="ol-muted" id="colorAbout" style="margin-bottom:6px">Thin cyan, magenta and yellow layers under a white relief, for a light behind it. Flat panels and keychains, printed lying flat.</div>
+      <div class="ol-muted" id="stripFirst" style="margin-bottom:6px">Print the color strip first. Colors depend a lot on the filament, and the strip shows how yours let light through.</div>
+      <div id="colorRows">
+        <label class="ol-field">Color layers <span class="ol-input unit"><input id="color_layers" type="number" step="1" min="/*COLOR_MIN_LAYERS*/" max="/*COLOR_MAX_LAYERS*/"><small>each</small></span></label>
+        <label class="ol-field">Color pixel size <span class="ol-input unit"><input id="color_pixel" type="number" step="0.1" min="/*COLOR_MIN_PIXEL*/" max="/*COLOR_MAX_PIXEL*/"><small>mm</small></span></label>
+        <div class="ol-muted" style="margin:4px 0 6px">AMS slot of each filament</div>
+        <!--SLOT_FIELDS-->
+        <div class="ol-muted" id="amsOrder" style="margin-bottom:6px"></div>
+        <div class="ol-muted" id="colorNote" style="margin-bottom:6px" hidden></div>
+        <div class="ol-muted" id="colorValuesNote" hidden>Using your measured colors. <a href="#" id="resetColor">Go back to the estimates</a></div>
+        <details style="margin-top:8px">
+          <summary>Measure your colors</summary>
+          <div class="ol-muted" style="margin:6px 0">Print the color strip: three rows, cyan, magenta and yellow from the top, of squares with 0 to 6 color layers. Hold it against a white light, take a photo and pick the colors of the squares below.</div>
+          <button type="button" class="ol-button quiet" id="colorStrip">Add color strip to plate</button>
+          <label class="ol-field">First square, white only <input id="read_white" type="color" value="#f4f1e8"></label>
+          <label class="ol-field">Cyan, fourth square <input id="read_cyan" type="color" value="#4fb3c8"></label>
+          <label class="ol-field">Magenta, fourth square <input id="read_magenta" type="color" value="#c85a8c"></label>
+          <label class="ol-field">Yellow, fourth square <input id="read_yellow" type="color" value="#e8d25a"></label>
+          <button type="button" class="ol-button quiet" id="fitColor">Use these colors</button>
+        </details>
+      </div>
     </div>
     <div class="ol-card">
       <h2>Light through the print</h2>
@@ -119,10 +164,12 @@ _PAGE = r"""<!doctype html>
         <div class="ol-muted" id="valuesNote" style="margin-top:8px" hidden></div>
       </div>
     </div>
-    <div class="ol-metrics">
+    <div class="ol-metrics" id="metrics">
       <div class="ol-metric"><span class="ol-muted">Printed size</span><b id="mSize">-</b></div>
       <div class="ol-metric"><span class="ol-muted">Filament</span><b id="mGrams">-</b></div>
+      <div class="ol-metric"><span class="ol-muted">Print time</span><b id="mTime">-</b></div>
       <div class="ol-metric"><span class="ol-muted">Bright to dark</span><b id="mContrast">-</b></div>
+      <div class="ol-metric" id="changesMetric" hidden><span class="ol-muted">Filament changes</span><b id="mChanges">-</b></div>
       <div class="ol-metric" id="insideMetric" hidden><span class="ol-muted">Room inside</span><b id="mInside">-</b></div>
     </div>
   </div>
@@ -131,7 +178,12 @@ _PAGE = r"""<!doctype html>
     <div class="ol-card">
       <h2>Before you slice</h2>
       <div id="checks"></div>
-      <div class="ol-muted" style="margin-top:12px">Made for white PLA. Other colors absorb light differently.</div>
+      <div class="ol-muted" id="filamentNote" style="margin-top:12px">Made for white PLA. Other colors absorb light differently.</div>
+    </div>
+    <div class="ol-card" id="suggestCard" hidden>
+      <h2>Print settings to change</h2>
+      <div id="suggestions"></div>
+      <div class="ol-muted" id="suggestMsg"></div>
     </div>
     <div class="ol-card">
       <h2>Set on the model for you</h2>
@@ -149,12 +201,21 @@ _PAGE = r"""<!doctype html>
 <script>
 var CROP_LONG_SIDE = 540, IMAGE_LONG_SIDE = 1000, PREVIEW_DELAY = 350, STATE_INTERVAL = 4000;
 var THICKNESS_COLORS = [[253, 231, 37], [53, 183, 121], [49, 104, 142], [68, 1, 84]];
-var NUMBER_FIELDS = ["width", "height", "frame", "arc_degrees", "thin", "thick", "contrast", "gamma", "pitch", "attenuation", "ring_opening"];
-var CHECKBOXES = ["auto_tone", "base_ring", "hanger"], CHOICES = ["form", "orientation", "relief_side"];
+var NUMBER_FIELDS = ["width", "height", "frame", "arc_degrees", "thin", "thick", "contrast", "gamma", "pitch", "attenuation", "ring_opening", "hole_size", "corner_radius", "color_layers", "color_pixel"];
+var CHECKBOXES = ["auto_tone", "base_ring", "color_mode"], CHOICES = ["form", "orientation", "relief_side", "keyring", "position", "corners"];
 var SLIDERS = ["frame", "arc_degrees", "thin", "thick", "contrast", "gamma"];
-var ONE_SIZE_HEIGHT_SHARE = { square: 1, circle: 1, hexagon: Math.sqrt(3) / 2 };
+var ONE_SIZE_HEIGHT_SHARE = {}, KEYCHAIN_SIZE = 40, KEYCHAIN_FRAME = 3, KEYCHAIN_FIRST_SHAPE = "heart", KEYCHAIN_MIN_FRAME = 1, KEYRING_MIN_FRAME = /*KEYRING_MIN_FRAME*/;
+var CORNERED_SHAPES = ["square", "rectangle"];
+// Keyrings whose opening is a wide slot: upright on a curved panel its top is a curved bridge.
+var SLOT_OPENINGS = /*SLOT_OPENINGS*/;
+var COLOR_CHANNELS_SENT = 3, LAYER_TOLERANCE = 0.001;
+var colorNames = ["White", "Cyan", "Magenta", "Yellow"], colorValues = null;
+var FILAMENT_NOTES = { mono: "Made for white PLA. Other colors absorb light differently.",
+  color: "Made for white PLA with ordinary cyan, magenta and yellow PLA in thin layers. The colors you see are estimates until you measure your own with the color strip." };
+var limits = { min: 20, flat_max: 230, around_max: 753 }, TIME_ROUNDING = 5;
 var ONE_SIZE_LABEL = { square: "Picture side", circle: "Picture diameter", hexagon: "Across corners" };
 var SETTING_LABELS = { layer_height: "Layer height", wall_loops: "Walls", sparse_infill_density: "Infill", sparse_infill_pattern: "Infill pattern", wall_generator: "Wall generator", outer_wall_speed: "Outer wall speed", inner_wall_speed: "Inner wall speed", seam_position: "Seam", brim_type: "Brim" };
+var suggestions = [], applying = false;
 var image = null, source = null, timer = null, encodeTimer = null, ready = false, printer = null, last = null, view = "lit", flatPicture = null, spin = 0;
 var send = function (m) { window.orca.postMessage(m); };
 var el = function (i) { return document.getElementById(i); };
@@ -169,6 +230,8 @@ function params() {
   CHECKBOXES.forEach(function (f) { p[f] = el(f).checked; });
   NUMBER_FIELDS.forEach(function (f) { p[f] = parseFloat(el(f).value); });
   if (isOneSize()) p.height = p.width * ONE_SIZE_HEIGHT_SHARE[currentShape()];
+  p.color_slots = colorNames.map(function (_, i) { return parseInt(el("slot_" + i).value, 10); });
+  p.color_values = colorValues;
   return p;
 }
 
@@ -177,21 +240,52 @@ function setParams(p) {
   CHECKBOXES.forEach(function (f) { el(f).checked = !!p[f]; });
   CHOICES.forEach(function (f) { el(f).value = p[f]; });
   el("layer_height").value = p.layer_height;
+  (p.color_slots || []).forEach(function (slot, i) { el("slot_" + i).value = slot; });
+  colorValues = p.color_values || null;
   document.querySelector('input[name="shape"][value="' + p.shape + '"]').checked = true;
   SLIDERS.forEach(function (f) { el(f + "_slider").value = el(f).value; });
   showFields();
 }
 
+function inColor() { return el("color_mode").checked; }
+
+// Color bands are layers, so a color print is a flat panel lying on the plate.
+function showColorFields() {
+  var colored = inColor();
+  if (colored) { el("form").value = "flat"; el("orientation").value = "lying"; }
+  el("form").querySelectorAll('option').forEach(function (o) { o.disabled = colored && o.value !== "flat"; });
+  el("orientation").querySelector('option[value="upright"]').disabled = colored;
+  el("colorRows").hidden = !colored;
+  el("colorValuesNote").hidden = !colorValues;
+  el("filamentNote").textContent = colored ? FILAMENT_NOTES.color : FILAMENT_NOTES.mono;
+  el("amsOrder").textContent = "AMS order: " + colorNames.map(function (name, i) { return "slot " + el("slot_" + i).value + " " + name; }).join(", ");
+}
+
 function showFields() {
-  var cylinder = el("form").value === "cylinder";
+  showColorFields();
+  var cylinder = el("form").value === "cylinder", bent = el("form").value !== "flat";
+  var noKeyring = cylinder || el("keyring").value === "none";
   if (cylinder) document.querySelector('input[name="shape"][value="rectangle"]').checked = true;
   document.querySelectorAll('input[name="shape"]').forEach(function (r) { r.disabled = cylinder && r.value !== "rectangle"; });
+  // A curved panel or a lamp lying on the plate would be an arch with nothing under it.
+  if (bent) el("orientation").value = "upright";
+  el("orientation").querySelector('option[value="lying"]').disabled = bent;
+  var lowestFrame = Math.max(isKeychainShape() ? KEYCHAIN_MIN_FRAME : 0, noKeyring ? 0 : KEYRING_MIN_FRAME);
+  el("frame").min = lowestFrame; el("frame_slider").min = lowestFrame;
+  if (parseFloat(el("frame").value) < lowestFrame) { el("frame").value = lowestFrame; el("frame_slider").value = lowestFrame; }
+  el("width").min = limits.min; el("height").min = limits.min;
+  el("width").max = cylinder ? limits.around_max : limits.flat_max; el("height").max = limits.flat_max;
   el("arcRow").hidden = el("form").value !== "curved";
   el("reliefRow").hidden = el("orientation").value === "lying";
   el("ringRow").hidden = !cylinder;
   el("openingRow").hidden = !cylinder || !el("base_ring").checked;
   el("openingNote").hidden = el("openingRow").hidden;
-  el("hangerRow").hidden = cylinder;
+  el("keyringRow").hidden = cylinder;
+  el("holeRow").hidden = noKeyring; el("positionRow").hidden = noKeyring;
+  // OrcaSlicer flags that bridge as a floating cantilever; the note says why and what avoids it.
+  el("loopNote").hidden = el("form").value !== "curved" || SLOT_OPENINGS.indexOf(el("keyring").value) < 0;
+  el("cornersRow").hidden = CORNERED_SHAPES.indexOf(currentShape()) < 0;
+  el("radiusRow").hidden = el("cornersRow").hidden || el("corners").value === "sharp";
   el("heightRow").hidden = isOneSize();
   el("widthLabel").textContent = cylinder ? "Around the lamp" : (ONE_SIZE_LABEL[currentShape()] || "Picture width");
 }
@@ -220,6 +314,57 @@ function renderChecks() {
   if (printer.model && printer.model.indexOf(printer.target) < 0) check(false, "Not tested on this printer", "This version is tuned for the " + printer.target + ".");
   if (printer.plate_ok === false) check(false, "Check the plate type", "The plate selected is not the Cool Plate SuperTack. In Prepare, click the plate settings and set Bed type to the plate on your printer.");
   else if (printer.plate_ok === true) check(true, "Plate is Cool Plate SuperTack");
+  if (inColor()) renderColorChecks();
+}
+
+function suggested(key) { return suggestions.some(function (row) { return row.key === key; }); }
+
+// One row per setting the lithophane needs changed. Apply asks OrcaSlicer before it writes the process preset.
+function renderSuggestions(rows) {
+  suggestions = rows || [];
+  var box = el("suggestions"); box.innerHTML = "";
+  el("suggestCard").hidden = !suggestions.length && !el("suggestMsg").textContent;
+  suggestions.forEach(function (row) {
+    var line = document.createElement("div"), change = document.createElement("b"), reason = document.createElement("div");
+    line.className = "suggestion";
+    change.textContent = row.label + " " + row.before + " → " + row.after;
+    reason.className = "ol-muted"; reason.textContent = row.can_apply ? row.reason : row.reason + " " + row.note;
+    line.appendChild(change);
+    if (row.can_apply) {
+      var apply = document.createElement("button");
+      apply.type = "button"; apply.className = "ol-button apply"; apply.textContent = "Apply"; apply.dataset.key = row.key;
+      apply.disabled = applying;
+      apply.onclick = function () { applyRow(row.key); };
+      line.appendChild(apply);
+    } else {
+      line.appendChild(document.createElement("span"));
+    }
+    line.appendChild(reason); box.appendChild(line);
+  });
+}
+
+function applyRow(key) {
+  applying = true; suggestMsg(""); renderSuggestions(suggestions);
+  send({ cmd: "apply", key: key });
+}
+
+function applyDone(text) {
+  applying = false; suggestMsg(text); renderSuggestions(suggestions); send({ cmd: "state" });
+}
+
+function suggestMsg(text) { el("suggestMsg").textContent = text || ""; }
+
+function renderColorChecks() {
+  var wanted = printer.color_first_layer, first = printer.first_layer;
+  if (first !== null && first !== undefined && !suggested("initial_layer_print_height")) {
+    var firstOk = Math.abs(first - wanted) <= LAYER_TOLERANCE;
+    check(firstOk, firstOk ? "First layer is " + wanted + " mm" : "Set the first layer to " + wanted + " mm",
+      firstOk ? "" : "The colors stand on a white first layer of " + wanted + " mm. Set Initial layer height to " + wanted + " mm in the process settings.");
+  }
+  if (suggested("enable_prime_tower")) { /* the row under Print settings to change says it */ }
+  else if (printer.tower_on === false) check(false, "Turn the prime tower on", "A color print changes filament on many layers. The prime tower keeps the old color off the picture.");
+  else if (printer.tower_on === true) check(true, "Prime tower is on");
+  check(false, "Check each part's filament", "After adding, each color part shows its AMS slot in the object list. Make sure the slots hold " + colorNames.join(", ") + ".");
 }
 
 function renderSettings(values) {
@@ -239,10 +384,24 @@ function readable(key, value) {
   return String(value);
 }
 
+function readableTime(minutes) {
+  var rounded = Math.max(TIME_ROUNDING, Math.round(minutes / TIME_ROUNDING) * TIME_ROUNDING), hours = Math.floor(rounded / 60), rest = rounded % 60;
+  if (!hours) return "about " + rest + " min";
+  return "about " + hours + " h" + (rest ? " " + rest + " min" : "");
+}
+
 function renderMetrics(s) {
   el("mSize").textContent = s.width_mm + " x " + s.height_mm + " mm";
   el("mGrams").textContent = "about " + Math.round(s.grams) + " g";
+  el("mTime").textContent = readableTime(s.minutes);
+  var wantsRing = el("form").value === "cylinder" && el("base_ring").checked;
+  el("ringNote").hidden = !wantsRing || s.base_ring;
+  el("openingRow").hidden = el("openingRow").hidden || !s.base_ring;
+  el("openingNote").hidden = el("openingRow").hidden;
+  if (s.inside_mm !== null) el("openingNote").textContent = "Use a light wider than the opening and narrower than " + Math.floor(s.inside_mm) + " mm, the room inside.";
   el("mContrast").textContent = s.contrast_ratio + " : 1";
+  el("changesMetric").hidden = s.filament_changes === undefined;
+  if (s.filament_changes !== undefined) el("mChanges").textContent = "about " + s.filament_changes;
   el("insideMetric").hidden = s.inside_mm === null;
   if (s.inside_mm !== null) el("mInside").textContent = s.inside_mm + " mm";
 }
@@ -331,24 +490,41 @@ var addedNotes = {
 
 window.orca.onMessage(function (m) {
   if (m.type === "init") {
-    setParams(m.params); printer = m.printer; ready = true; msg("");
+    ONE_SIZE_HEIGHT_SHARE = m.shape_shares; limits = m.limits || limits;
+    setParams(m.params); printer = m.printer; ready = true; msg(""); renderSuggestions(m.suggestions);
     el("valuesNote").textContent = m.values_note; el("valuesNote").hidden = m.values_measured;
+    if (m.color) { colorNames = m.color.names; el("colorNote").textContent = m.color.note; el("colorNote").hidden = m.color.measured; showFields(); }
     renderChecks(); request();
   } else if (m.type === "state") {
-    printer = m.printer; renderChecks();
+    printer = m.printer; renderSuggestions(m.suggestions); renderChecks();
+  } else if (m.type === "applied") {
+    applyDone(m.label + " is now " + m.after + " in the process preset. Save the preset to keep it.");
+  } else if (m.type === "apply_canceled") {
+    applyDone("");
+  } else if (m.type === "apply_error") {
+    applyDone(m.message);
   } else if (m.type === "preview") {
     last = { width: m.preview.width, height: m.preview.height, form: m.preview.form, arc_degrees: m.preview.arc_degrees, rgb: decode(m.preview.rgb), thickness: decode(m.preview.thickness) };
-    flatPicture = null;
+    flatPicture = null; stale(false);
     printer = m.printer; msg(m.stage === "quick" ? "Sharpening the preview..." : ""); renderMetrics(m.stats); renderSettings(m.settings); renderChecks(); drawPreview();
+  } else if (m.type === "color_values") {
+    colorValues = m.values; setBusy(false); showFields(); msg("Your measured colors are in use."); request();
   } else if (m.type === "added") {
-    setBusy(false); msg(addedNotes[m.plate]);
+    setBusy(false); msg(addedNotes[m.plate] + partsNote(m.parts));
     el("path").textContent = m.plate === "manual" ? m.path : "";
   } else if (m.type === "error") {
-    setBusy(false); msg(m.message, true);
+    setBusy(false); msg(m.message, true); if (m.cmd === "preview") stale(true);
   }
 });
 
-function setBusy(busy) { el("add").disabled = busy; el("strip").disabled = busy; }
+function partsNote(parts) {
+  if (!parts || parts.length < 2) return "";
+  return " It has " + parts.length + " parts: " + parts.join(", ") + ". Check each part's filament before slicing.";
+}
+
+// After an error the picture and numbers on screen belong to the last settings that worked.
+function stale(old) { el("previewBox").classList.toggle("stale", old); el("metrics").classList.toggle("stale", old); }
+function setBusy(busy) { ["add", "strip", "colorStrip", "fitColor"].forEach(function (id) { el(id).disabled = busy; }); }
 function num(id, low, high, fallback) { var v = parseFloat(el(id).value); return isNaN(v) ? fallback : Math.min(high, Math.max(low, v)); }
 
 function artAspect() {
@@ -382,12 +558,24 @@ function encode() {
   var c = document.createElement("canvas"); c.width = wide; c.height = high;
   var g = c.getContext("2d");
   g.drawImage(source, b.x, b.y, b.wide, b.high, 0, 0, wide, high);
-  var d = g.getImageData(0, 0, wide, high).data, out = new Uint8Array(wide * high);
-  for (var i = 0; i < out.length; i++) out[i] = Math.round(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
+  var d = g.getImageData(0, 0, wide, high).data, colored = inColor();
+  var out = colored ? rgbBytes(d, wide * high) : grayBytes(d, wide * high);
   var s = ""; for (var k = 0; k < out.length; k += 8192) s += String.fromCharCode.apply(null, out.subarray(k, k + 8192));
-  image = { width: wide, height: high, data: btoa(s) };
+  image = colored ? { width: wide, height: high, channels: 3, data: btoa(s) } : { width: wide, height: high, data: btoa(s) };
   renderChecks();
   request();
+}
+
+function grayBytes(d, count) {
+  var out = new Uint8Array(count);
+  for (var i = 0; i < count; i++) out[i] = Math.round(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
+  return out;
+}
+
+function rgbBytes(d, count) {
+  var out = new Uint8Array(count * COLOR_CHANNELS_SENT);
+  for (var i = 0; i < count; i++) for (var c = 0; c < COLOR_CHANNELS_SENT; c++) out[i * COLOR_CHANNELS_SENT + c] = d[i * 4 + c];
+  return out;
 }
 
 function moved() { drawCrop(); clearTimeout(encodeTimer); encodeTimer = setTimeout(encode, 200); }
@@ -403,6 +591,12 @@ NUMBER_FIELDS.concat(CHOICES, CHECKBOXES, ["layer_height"]).forEach(function (f)
 document.querySelectorAll('input[name="shape"]').forEach(function (r) { r.addEventListener("change", function () { showFields(); moved(); request(); }); });
 ["zoom", "panx", "pany", "width", "height"].forEach(function (id) { el(id).addEventListener("input", moved); });
 el("form").addEventListener("change", moved);
+el("color_mode").addEventListener("change", function () {
+  // ordinary PLA only lets light through thin color layers, so color mode starts on the thinnest layer
+  if (inColor()) el("layer_height").value = "/*COLOR_LAYER_HEIGHT*/";
+  encode();
+});
+colorNames.forEach(function (_, i) { el("slot_" + i).addEventListener("change", function () { showFields(); request(); }); });
 
 var spinDrag = null;
 el("c").addEventListener("pointerdown", function (ev) {
@@ -458,6 +652,17 @@ el("file").addEventListener("change", function (ev) {
   reader.readAsDataURL(file);
 });
 
+function isKeychainShape() { return !!document.querySelector('#keychainShapes input:checked'); }
+
+// One press for the usual keychain: small, lying flat so no foot is left on it, with a round tab on top.
+// A tab suits every shape; a hole in the corner would grow a square block over a heart's or a paw's curves.
+el("keychain").addEventListener("click", function () {
+  if (!isKeychainShape()) document.querySelector('input[name="shape"][value="' + KEYCHAIN_FIRST_SHAPE + '"]').checked = true;
+  el("form").value = "flat"; el("orientation").value = "lying"; el("keyring").value = "tab"; el("position").value = "top";
+  el("width").value = KEYCHAIN_SIZE; el("frame").value = KEYCHAIN_FRAME; el("frame_slider").value = KEYCHAIN_FRAME;
+  showFields(); moved(); request();
+});
+
 el("add").addEventListener("click", function () {
   if (encodeTimer !== null) encode();
   if (!image) { msg("Pick a picture first.", true); return; }
@@ -467,6 +672,18 @@ el("add").addEventListener("click", function () {
 el("strip").addEventListener("click", function () {
   setBusy(true); msg("Building the strip...");
   send({ cmd: "strip" });
+});
+el("colorStrip").addEventListener("click", function () {
+  setBusy(true); msg("Building the color strip...");
+  send({ cmd: "color_strip", params: params() });
+});
+el("fitColor").addEventListener("click", function () {
+  setBusy(true); msg("Working out your colors...");
+  send({ cmd: "fit_color", params: params(), reading: { white: el("read_white").value,
+    samples: [el("read_cyan").value, el("read_magenta").value, el("read_yellow").value] } });
+});
+el("resetColor").addEventListener("click", function (ev) {
+  ev.preventDefault(); colorValues = null; showFields(); msg("Back to the estimated colors."); request();
 });
 el("showLit").addEventListener("click", function () { setView("lit"); });
 el("showThickness").addEventListener("click", function () { setView("thickness"); });
@@ -480,4 +697,47 @@ send({ cmd: "init" });
 </html>
 """
 
-PAGE_HTML = _PAGE.replace("/*ONELINE_CSS*/", CSS)
+KEYCHAIN_LABELS = {"heart": "Heart", "star": "Star", "flower": "Flower", "cloud": "Cloud", "drop": "Drop", "shield": "Shield", "bone": "Bone", "paw": "Paw"}
+
+
+def _keychain_buttons() -> str:
+    button = (
+        '<label><input type="radio" name="shape" value="{name}">'
+        '<i class="hexagon" aria-hidden="true"><svg viewBox="0 0 14 14" style="fill:currentColor;stroke:none">{icon}</svg></i>'
+        "<span>{label}</span></label>"
+    )
+    return "".join(button.format(name=name, icon=keychain.icon_polygons(name), label=KEYCHAIN_LABELS[name]) for name in keychain.KEYCHAIN_SHAPES)
+
+
+COLOR_SLOT_COUNT = 1 + color.COLOR_CHANNELS
+AMS_SLOTS = range(1, 1 + COLOR_SLOT_COUNT)
+
+
+def _slot_fields() -> str:
+    """One AMS slot choice per filament, white first, set to slots 1 to 4 until the saved job says otherwise."""
+    names = (color.WHITE_NAME, *color.CHANNEL_NAMES)
+    options = "".join(f'<option value="{slot}">Slot {slot}</option>' for slot in AMS_SLOTS)
+    row = '<label class="ol-field">{name} <span class="ol-input wide-input"><select id="slot_{index}">{options}</select></span></label>'
+    return "".join(row.format(name=name, index=index, options=options) for index, name in enumerate(names))
+
+
+def _options(values, label) -> str:
+    return "".join(f'<option value="{value}">{label(value)}</option>' for value in values)
+
+
+PAGE_HTML = (
+    _PAGE.replace("/*ONELINE_CSS*/", CSS)
+    .replace("<!--KEYCHAIN_SHAPES-->", _keychain_buttons())
+    .replace("<!--KEYRING_OPTIONS-->", _options(keyring.KEYRINGS, keyring.LABELS.get))
+    .replace("<!--HOLE_OPTIONS-->", _options([f"{size:g}" for size in keyring.HOLE_SIZES], lambda size: f"{size} mm"))
+    .replace("<!--POSITION_OPTIONS-->", _options(keyring.POSITIONS, keyring.LABELS.get))
+    .replace("<!--CORNER_OPTIONS-->", _options(keyring.CORNERS, keyring.LABELS.get))
+    .replace("/*KEYRING_MIN_FRAME*/", f"{keyring_outline.MIN_KEYRING_FRAME:g}")
+    .replace("/*SLOT_OPENINGS*/", json.dumps([keyring.LOOP, keyring.SLOT]))
+    .replace("<!--SLOT_FIELDS-->", _slot_fields())
+    .replace("/*COLOR_LAYER_HEIGHT*/", f"{color.COLOR_LAYER_HEIGHT}")
+    .replace("/*COLOR_MIN_LAYERS*/", f"{color.MIN_LAYERS}")
+    .replace("/*COLOR_MAX_LAYERS*/", f"{color.MAX_LAYERS}")
+    .replace("/*COLOR_MIN_PIXEL*/", f"{color.MIN_PIXEL}")
+    .replace("/*COLOR_MAX_PIXEL*/", f"{color.MAX_PIXEL}")
+)

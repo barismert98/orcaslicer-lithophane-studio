@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 from itertools import accumulate
 
+from . import optics
+
 PERCENTILE_LOW, PERCENTILE_HIGH = 0.005, 0.995  # ignore specular glints and stray black pixels
 MINIMUM_TONE_SPAN = 0.02  # a nearly flat picture has no range worth stretching
 LOCAL_CONTRAST_AMOUNT = 0.35
@@ -32,6 +34,41 @@ class GrayImage:
     @classmethod
     def from_base64(cls, width: int, height: int, data: str) -> "GrayImage":
         return cls(int(width), int(height), base64.b64decode(data))
+
+
+RGB_CHANNELS = 3
+BYTE = 255
+
+
+@dataclass(frozen=True)
+class RgbImage:
+    """A color picture as 8-bit sRGB, red, green and blue per pixel, row by row from the top."""
+
+    width: int
+    height: int
+    data: bytes
+
+    def __post_init__(self) -> None:
+        if len(self.data) != RGB_CHANNELS * self.width * self.height:
+            raise ValueError("image data does not match its size")
+
+    @classmethod
+    def from_base64(cls, width: int, height: int, data: str) -> "RgbImage":
+        return cls(int(width), int(height), base64.b64decode(data))
+
+    def channel(self, index: int) -> GrayImage:
+        return GrayImage(self.width, self.height, self.data[index::RGB_CHANNELS])
+
+    def gray(self) -> GrayImage:
+        """The picture's brightness: the luminance of its linear light, encoded back to sRGB."""
+        table = [optics.srgb_to_linear(value / BYTE) for value in range(BYTE + 1)]
+        red, green, blue = self.data[0::RGB_CHANNELS], self.data[1::RGB_CHANNELS], self.data[2::RGB_CHANNELS]
+        weights = optics.LUMA_WEIGHTS
+        gray = bytes(
+            round(optics.linear_to_srgb(min(1.0, weights[0] * table[r] + weights[1] * table[g] + weights[2] * table[b])) * BYTE)
+            for r, g, b in zip(red, green, blue)
+        )
+        return GrayImage(self.width, self.height, gray)
 
 
 def _center_crop_box(image: GrayImage, aspect: float) -> tuple:

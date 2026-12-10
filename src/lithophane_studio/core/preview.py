@@ -32,7 +32,7 @@ def effective_thickness(field: Field, layer_height=None) -> list:
     return total
 
 
-def _scattered(transmitted: list, thickness: list, field: Field, design: relief.Design) -> list:
+def scattered(transmitted: list, thickness: list, field: Field, design: relief.Design) -> list:
     """Blends a light and a heavy blur by thickness: thick plastic spreads light further."""
     spacing = (field.column_spacing + field.row_spacing) / 2
     near = imaging.gaussian_blur(transmitted, field.columns, field.rows, (SCATTER_BASE_MM + SCATTER_PER_MM * design.thin) / spacing)
@@ -51,7 +51,7 @@ def render(field: Field, design: relief.Design, scatter: bool = True, layer_heig
     k, stretch = filament.attenuation, filament.stretch
     thickness = effective_thickness(field, layer_height)
     transmitted = [math.exp(-k * value**stretch) if used else 0.0 for value, used in zip(thickness, field.used)]
-    seen = _scattered(transmitted, thickness, field, design) if scatter else transmitted
+    seen = scattered(transmitted, thickness, field, design) if scatter else transmitted
     white = math.exp(-k * design.thin**stretch)
     offsets = [channel - k for channel in filament.attenuation_rgb]
     neutral = [math.exp(offset * design.thin**stretch) for offset in offsets]

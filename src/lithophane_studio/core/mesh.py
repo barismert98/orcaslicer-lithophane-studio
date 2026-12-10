@@ -130,8 +130,19 @@ def _strip_triangles(field: Field, column: int, left: list, right: list) -> list
 
 def _planar_area(field: Field, triangle: tuple) -> float:
     a, b, c = triangle
-    xs, ys = field.xs, field.ys
-    return (xs[b] - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (ys[b] - ys[a])
+    ys = field.ys
+    xa, xb, xc = _unwrapped_xs(field, triangle)
+    return (xb - xa) * (ys[c] - ys[a]) - (xc - xa) * (ys[b] - ys[a])
+
+
+def _unwrapped_xs(field: Field, triangle: tuple) -> tuple:
+    """On a cylinder the last column reuses the first column's vertices, which sit a whole turn back."""
+    xs = [field.xs[vertex] for vertex in triangle]
+    if not field.wraps:
+        return tuple(xs)
+    turn = field.xs[field.index(field.columns - 1, 0)] - field.xs[0]
+    furthest = max(xs)
+    return tuple(x + turn if furthest - x > turn / 2 else x for x in xs)
 
 
 def _split_quad(field: Field, a: int, b: int, c: int, d: int, on_boundary: bool) -> tuple:

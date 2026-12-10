@@ -10,7 +10,7 @@ import math
 from collections import deque
 from dataclasses import dataclass
 
-from .shape import Outline
+from .shape import Outline, closest_on_segment
 
 SNAP_DISTANCE_CELLS = 1.5  # a boundary vertex is never further than this from the true outline
 SNAP_TOLERANCE = 1e-4  # mm; closer than this, two snapped vertices would be one point
@@ -47,44 +47,42 @@ class Field:
 
 
 class Domain:
-    """The print's silhouette: a union of convex outlines, less any round holes (x, y, radius)."""
+    """The print's silhouette: a union of outlines, less any holes given as lists of points."""
 
     def __init__(self, outlines: list, holes: tuple = ()) -> None:
         self.outlines = outlines
         self.holes = holes
 
     def contains(self, x: float, y: float, clearance: float = 0.0) -> bool:
-        in_hole = any(math.hypot(x - cx, y - cy) < radius for cx, cy, radius in self.holes)
-        return not in_hole and any(outline.contains(x, y, clearance) for outline in self.outlines)
+        return not any(_inside_polygon(hole, x, y) for hole in self.holes) and any(outline.contains(x, y, clearance) for outline in self.outlines)
 
     def extents(self) -> tuple:
-        xs = [x for outline in self.outlines for x, _ in outline.points]
-        ys = [y for outline in self.outlines for _, y in outline.points]
-        return min(xs), max(xs), min(ys), max(ys)
+        lefts, rights, bottoms, tops = zip(*(outline.bounds() for outline in self.outlines))
+        return min(lefts), max(rights), min(bottoms), max(tops)
 
     def nearest_boundary(self, x: float, y: float) -> tuple:
         """The closest point on the silhouette; edges buried inside another outline do not count."""
         best, best_distance = (x, y), math.inf
         for owner in self.outlines:
-            points = owner.points
-            for a, b in zip(points, points[1:] + points[:1]):
-                point = _closest_on_segment(x, y, a, b)
+            others = [other for other in self.outlines if other is not owner]
+            point = owner.nearest_boundary(x, y, lambda p: any(other.contains(*p, INSIDE_TOLERANCE) for other in others))
+            if point is not None and math.hypot(point[0] - x, point[1] - y) < best_distance:
+                best, best_distance = point, math.hypot(point[0] - x, point[1] - y)
+        for hole in self.holes:
+            for a, b in zip(hole, hole[1:] + hole[:1]):
+                point = closest_on_segment(x, y, a, b)
                 distance = math.hypot(point[0] - x, point[1] - y)
-                if distance < best_distance and not any(other is not owner and other.contains(*point, INSIDE_TOLERANCE) for other in self.outlines):
+                if distance < best_distance:
                     best, best_distance = point, distance
-        for cx, cy, radius in self.holes:
-            from_center = math.hypot(x - cx, y - cy)
-            distance = abs(from_center - radius)
-            if from_center > 0 and distance < best_distance:
-                best, best_distance = (cx + (x - cx) * radius / from_center, cy + (y - cy) * radius / from_center), distance
         return best
 
 
-def _closest_on_segment(x: float, y: float, a: tuple, b: tuple) -> tuple:
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    share = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)
-    share = min(max(share, 0.0), 1.0)
-    return a[0] + dx * share, a[1] + dy * share
+def _inside_polygon(points: list, x: float, y: float) -> bool:
+    inside = False
+    for (ax, ay), (bx, by) in zip(points, points[1:] + points[:1]):
+        if (ay > y) != (by > y) and x < ax + (y - ay) / (by - ay) * (bx - ax):
+            inside = not inside
+    return inside
 
 
 def rectangle(left: float, right: float, bottom: float, top: float) -> Outline:

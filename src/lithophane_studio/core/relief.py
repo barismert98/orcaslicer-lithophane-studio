@@ -5,7 +5,8 @@ import math
 from dataclasses import dataclass, field as dataclass_field
 
 from . import image as imaging
-from . import optics, shape
+from . import keyring as shared_keyring
+from . import keyring_outline, optics, shape
 from .field import Domain, Field, make_field, rectangle
 
 FLAT_PANEL, CURVED, CYLINDER = "flat", "curved", "cylinder"
@@ -20,13 +21,10 @@ FRAME_EXTRA = 0.4  # mm the frame stands above the darkest tone, so the picture 
 RING_HEIGHT = 3.0  # mm of the lamp's base ring, standing on the plate inside the bottom of the frame
 MIN_RING_LEDGE = 3.0  # mm of ledge a light rests on, each side of the opening
 MIN_RING_OPENING = 10.0  # mm; narrower leaves no way to reach a light's switch from below
-HANGER_TAB_RADIUS = 6.5  # mm of the loop around the hole
-HANGER_HOLE_RADIUS = 2.5  # mm: a ribbon or a keyring fits, and a printed arch this small holds its shape
-HANGER_OFFSET = 3.5  # mm from the top of the frame to the center of the hole
-HANGER_EXTRA_HEIGHT = HANGER_OFFSET + HANGER_TAB_RADIUS
-HANGER_SEGMENTS = 48
 ROUND_BOTTOM_CONTACT = 3.0  # mm a round panel sinks into its foot, so it has a real join
 FLAT_BOTTOM_SHAPES = (shape.SQUARE, shape.RECTANGLE, shape.ROUNDED_RECTANGLE, shape.HEXAGON)
+FOOT_SCAN_STEPS = 400  # places across the panel where the foot looks for the outline coming down to it
+FOOT_SCAN_HEIGHT_STEP = 0.25  # mm between the heights looked at in the foot's band
 
 
 @dataclass(frozen=True)
@@ -51,7 +49,11 @@ class Design:
     relief_inside: bool = False  # the relief faces away from the viewer, leaving a smooth outer face
     base_ring: bool = False  # a cylinder's ledge for a small light; also its wide first layer
     ring_opening: float = 32.0  # mm across the hole in the ring
-    hanger: bool = False
+    keyring: str = shared_keyring.NONE
+    hole_size: float = shared_keyring.DEFAULT_HOLE_SIZE
+    position: str = shared_keyring.TOP  # a lithophane hangs from its top
+    corners: str = shared_keyring.SHARP  # round or chamfered corners for shapes that have corners
+    corner_radius: float = 0.0
     auto_tone: bool = True
     contrast: float = 1.0
     gamma: float = 1.0
@@ -70,8 +72,12 @@ class Design:
             raise ValueError(f"arc must be between {MIN_ARC} and {MAX_ARC} degrees")
         if self.form == CYLINDER and self.shape != shape.RECTANGLE:
             raise ValueError("a cylinder must use the rectangle shape")
+        self.keyring_options().validate(extras=())
+        shared_keyring.validate_corners(self.corners, self.corner_radius)
         if self.relief_inside and self.orientation == FLAT_PRINT:
             raise ValueError("a panel printed lying flat keeps its relief on top")
+        if self.form != FLAT_PANEL and self.orientation == FLAT_PRINT:
+            raise ValueError("a curved panel or a lamp prints upright")
         if self.base_ring:
             self._validate_ring()
 
@@ -81,6 +87,9 @@ class Design:
         largest = self.inside_diameter() - 2 * MIN_RING_LEDGE
         if not MIN_RING_OPENING <= self.ring_opening <= largest:
             raise ValueError(f"The light opening must be between {MIN_RING_OPENING:g} and {largest:.0f} mm for this lamp")
+
+    def keyring_options(self) -> shared_keyring.KeyringOptions:
+        return shared_keyring.KeyringOptions(self.keyring, self.hole_size, self.position)
 
     def inside_diameter(self) -> float:
         """Clear width inside a cylinder, past the relief when the relief faces in."""
@@ -94,24 +103,55 @@ class Design:
         return shape.art_size(self.shape, self.width, self.height)
 
 
-def _foot_outline(design: Design, base: shape.Outline):
-    """A bar under the panel, sunk into a round shape so the join is more than a point."""
-    bottom = min(y for _, y in base.points)
-    half = base.width / 2
+def _foot_outlines(design: Design, base: shape.Outline):
+    """A bar under the panel, sunk into a round shape so the join is more than a point.
+
+    A shape that meets the bar in several places, such as the two lower points of a star, would
+    close a window between them and the bar, so the bar is cut into pads that leave that gap open
+    below. The outer pads still reach the panel's full width, so it stands as steadily.
+    """
+    left, right, bottom, _top = base.bounds()
     sink = 0.0 if design.shape in FLAT_BOTTOM_SHAPES else max(design.frame, ROUND_BOTTOM_CONTACT)
     top = bottom + sink
-    return rectangle(-half, half, top - design.foot_height, top), top
+    low = top - design.foot_height
+    contacts = _contact_spans(base, left, right, bottom, top)
+    if len(contacts) <= 1:
+        return [rectangle(left, right, low, top)], top
+    edges = [left] + [x for span in contacts for x in span][1:-1] + [right]
+    return [rectangle(edges[k], edges[k + 1], low, top) for k in range(0, len(edges), 2)], top
 
 
-def hanger_center(design: Design) -> float:
-    """Height of the hole's center, in the art's coordinates."""
-    base = shape.base_outline(design.shape, design.width, design.height, design.frame)
-    return max(y for _, y in base.points) + HANGER_OFFSET
+def _reaches_down(outline, x: float, bottom: float, top: float) -> bool:
+    """Whether the outline has any part between `bottom` and `top` straight above x."""
+    steps = max(1, math.ceil((top - bottom) / FOOT_SCAN_HEIGHT_STEP))
+    return any(outline.contains(x, bottom + (top - bottom) * k / steps) for k in range(steps + 1))
 
 
-def _circle(center_y: float, radius: float) -> shape.Outline:
-    steps = [2 * math.pi * k / HANGER_SEGMENTS for k in range(HANGER_SEGMENTS)]
-    return shape.Outline([(radius * math.cos(angle), center_y + radius * math.sin(angle)) for angle in steps])
+def _contact_spans(outline, left: float, right: float, bottom: float, top: float) -> list:
+    """Stretches of x where the outline comes down to the foot, as (start, end) pairs from left to right."""
+    spans, start, previous = [], None, left
+    step = (right - left) / FOOT_SCAN_STEPS
+    for k in range(FOOT_SCAN_STEPS + 1):
+        x = left + k * step
+        touches = _reaches_down(outline, x, bottom, top)
+        if touches and start is None:
+            start = x
+        elif not touches and start is not None:
+            spans.append((start, previous))
+            start = None
+        previous = x
+    if start is not None:
+        spans.append((start, right))
+    return spans
+
+
+def frame_outline(design: Design):
+    """The outside of the frame, with round or chamfered corners where the shape has corners."""
+    radius = keyring_outline.corner_radius_kept(design.corners, design.corner_radius, design.frame)
+    if keyring_outline.has_corners(design.shape) and radius > 0:
+        width, height = design.art_size()
+        return keyring_outline.cornered_outline(width + 2 * design.frame, height + 2 * design.frame, design.corners, radius)
+    return shape.base_outline(design.shape, design.width, design.height, design.frame)
 
 
 def build_domain(design: Design) -> tuple:
@@ -120,16 +160,14 @@ def build_domain(design: Design) -> tuple:
     if design.form == CYLINDER:
         half_x, half_y = design.width / 2, design.height / 2 + design.frame
         return Domain([rectangle(-half_x, half_x, -half_y, half_y)]), art, None
-    base = shape.base_outline(design.shape, design.width, design.height, design.frame)
-    outlines, holes = [base], ()
-    if design.hanger:
-        center_y = hanger_center(design)
-        outlines.append(_circle(center_y, HANGER_TAB_RADIUS))
-        holes = ((0.0, center_y, HANGER_HOLE_RADIUS),)
+    base, holes = frame_outline(design), ()
+    if design.keyring != shared_keyring.NONE:
+        base, holes = keyring_outline.with_keyring(base, design.keyring_options())
+    outlines = [base]
     if not design.has_foot:
         return Domain(outlines, holes), art, None
-    foot, foot_top = _foot_outline(design, base)
-    return Domain(outlines + [foot], holes), art, foot_top
+    feet, foot_top = _foot_outlines(design, base)
+    return Domain(outlines + feet, holes), art, foot_top
 
 
 def art_pixels(design: Design, image: imaging.GrayImage) -> tuple:

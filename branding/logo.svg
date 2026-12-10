@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">
-  <rect width="320" height="320" fill="#8c0f43"/>
-  <!-- Glow stepped outward from the frame -->
-  <path d="M26 320V146a134 134 0 0 1 268 0V320Z" fill="#b51f45"/>
-  <path d="M50 320V146a110 110 0 0 1 220 0V320Z" fill="#dc4038"/>
-  <path d="M72 320V146a88 88 0 0 1 176 0V320Z" fill="#f4772b"/>
-  <!-- Frame and sill -->
-  <path d="M84 284V146a76 76 0 0 1 152 0V284Z" fill="#2a0a20"/>
-  <rect x="68" y="280" width="184" height="24" rx="5" fill="#2a0a20"/>
-  <!-- The picture that only appears when lit: a pine in stepped tiers -->
-  <path d="M100 280V146a60 60 0 0 1 120 0V280Z" fill="#ffe9a6"/>
-  <path d="M100 280V258C130 242 190 242 220 258V280Z" fill="#a0301f"/>
-  <path d="M160 104L190 160H176L202 208H184L212 256H108L136 208H118L144 160H130Z" fill="#a0301f"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1F47B8"/><g transform="translate(50 50) scale(0.9587) translate(-50.000 -54.000)"><path d="M24 86V48a26 26 0 0 1 52 0V86Z" fill="#F4F1EA"/><path d="M32 86V48a18 18 0 0 1 36 0V86Z" fill="#FF7A59"/><path d="M50 36L62 58H56L66 78H34L44 58H38Z" fill="#F4F1EA"/></g></svg>
