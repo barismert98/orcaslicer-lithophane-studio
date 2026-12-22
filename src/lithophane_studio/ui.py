@@ -24,6 +24,7 @@ _PAGE = r"""<!doctype html>
 .result .ol-preview { flex: 1; padding: 12px; overflow: hidden; background: #121212; margin-top: 8px; }
 #c { display: block; }
 #file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#copyPath { overflow-wrap: anywhere; font-size: 0.85em; user-select: text; }  /* a long path wraps inside the panel */
 #fileName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #path { word-break: break-all; }
 .ol-slider-row[hidden] { display: none; }
@@ -194,6 +195,18 @@ _PAGE = r"""<!doctype html>
   <div class="actions">
     <div class="ol-muted" id="msg"></div>
     <div class="ol-muted" id="path"></div>
+    <div id="unsaved" hidden>
+      <div class="ol-muted" id="unsavedText">This project has unsaved changes. OrcaSlicer will ask to save first and then open the <span id="unsavedWhat">lithophane</span> as a new project, so the models now on the plate will not stay.</div>
+      <button type="button" class="ol-button" id="unsavedContinue">Continue</button>
+      <button type="button" class="ol-button quiet" id="unsavedCancel">Cancel</button>
+    </div>
+    <div id="unsavedCopy" hidden>
+      <div class="ol-muted" id="unsavedCopyText">This project has unsaved changes. OrcaSlicer will ask to save first and then open the <span id="unsavedCopyWhat">lithophane</span> as a new project, so the models now on the plate will not stay. Save a copy of the project first to keep them.</div>
+      <button type="button" class="ol-button" id="saveCopyAdd">Save a copy and add</button>
+      <button type="button" class="ol-button quiet" id="addWithoutSaving">Add without saving</button>
+      <button type="button" class="ol-button quiet" id="copyCancel">Cancel</button>
+    </div>
+    <div class="ol-muted" id="copyNote" hidden>Copy saved, unsaved changes included:<div id="copyPath"></div>When OrcaSlicer asks to save, No is safe.</div>
     <button type="button" class="ol-button" id="add">Add lithophane to plate</button>
     <button type="button" class="ol-button quiet" id="strip" title="A row of eight known thicknesses, to see how your filament passes light">Add calibration strip to plate</button>
   </div>
@@ -484,7 +497,7 @@ function setView(next) {
 }
 
 var addedNotes = {
-  added: "Sent to the plate. If OrcaSlicer asks, choose Import geometry only. Then go to Prepare, arrange it clear of other parts, press Slice and Print.",
+  added: "Sent to the plate. If OrcaSlicer asks, choose Import geometry only. Then go to Prepare, press Slice and Print.",
   manual: "Saved, but it could not be added automatically. Drop this file on the plate:"
 };
 
@@ -512,6 +525,12 @@ window.orca.onMessage(function (m) {
   } else if (m.type === "added") {
     setBusy(false); msg(addedNotes[m.plate] + partsNote(m.parts));
     el("path").textContent = m.plate === "manual" ? m.path : "";
+  } else if (m.type === "unsaved") {
+    var what = UNSAVED_WHAT[m.cmd] || UNSAVED_WHAT.add, saveCopy = m.form === "save_copy";
+    setBusy(false); msg("");
+    el(saveCopy ? "unsavedCopyWhat" : "unsavedWhat").textContent = what; el(saveCopy ? "unsavedCopy" : "unsaved").hidden = false;
+  } else if (m.type === "copy_saved") {
+    el("copyPath").textContent = m.path; el("copyNote").hidden = false; if (pendingAdd) msg(pendingAdd.busyText);
   } else if (m.type === "error") {
     setBusy(false); msg(m.message, true); if (m.cmd === "preview") stale(true);
   }
@@ -663,19 +682,39 @@ el("keychain").addEventListener("click", function () {
   showFields(); moved(); request();
 });
 
+// Adding to a project with unsaved changes makes OrcaSlicer replace it, so the plugin may answer "unsaved" first;
+// Continue then sends the same request again, marked as confirmed, and everything after is as before.
+var UNSAVED_WHAT = { add: "lithophane", strip: "calibration strip", color_strip: "color strip" };
+var pendingAdd = null;
+function hideWarnings() { el("unsaved").hidden = true; el("unsavedCopy").hidden = true; }
+function sendAdd(request, busyText) {
+  pendingAdd = { request: request, busyText: busyText };
+  hideWarnings(); el("copyNote").hidden = true; setBusy(true); msg(busyText);
+  send(request);
+}
+// Sends the waiting request again, past the warning; `extra` may also ask for a copy of the project first.
+function resend(extra, busyText) {
+  if (!pendingAdd) return;
+  hideWarnings(); setBusy(true); msg(busyText || pendingAdd.busyText);
+  send(Object.assign({}, pendingAdd.request, { confirmed: true }, extra));
+}
+function cancelAdd() { pendingAdd = null; hideWarnings(); msg(""); }
+el("unsavedContinue").addEventListener("click", function () { resend({}); });
+el("unsavedCancel").addEventListener("click", cancelAdd);
+el("saveCopyAdd").addEventListener("click", function () { resend({ save_copy: true }, "Saving a copy of the project..."); });
+el("addWithoutSaving").addEventListener("click", function () { resend({}); });
+el("copyCancel").addEventListener("click", cancelAdd);
+
 el("add").addEventListener("click", function () {
   if (encodeTimer !== null) encode();
   if (!image) { msg("Pick a picture first.", true); return; }
-  setBusy(true); msg("Building the model. A large panel takes up to a minute...");
-  send({ cmd: "add", params: params(), image: image });
+  sendAdd({ cmd: "add", params: params(), image: image }, "Building the model. A large panel takes up to a minute...");
 });
 el("strip").addEventListener("click", function () {
-  setBusy(true); msg("Building the strip...");
-  send({ cmd: "strip" });
+  sendAdd({ cmd: "strip" }, "Building the strip...");
 });
 el("colorStrip").addEventListener("click", function () {
-  setBusy(true); msg("Building the color strip...");
-  send({ cmd: "color_strip", params: params() });
+  sendAdd({ cmd: "color_strip", params: params() }, "Building the color strip...");
 });
 el("fitColor").addEventListener("click", function () {
   setBusy(true); msg("Working out your colors...");

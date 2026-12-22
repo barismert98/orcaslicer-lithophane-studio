@@ -6,6 +6,8 @@ import math
 import re
 from dataclasses import replace
 
+import numpy as np
+
 from . import color, keychain, keyring, keyring_outline, optics, preview, relief, shape
 
 MAX_PRINT = 240.0  # mm on an X1 Carbon, leaving room for the purge and exclusion areas
@@ -36,13 +38,14 @@ NUMBER_LIMITS = {
     "attenuation": (0.2, 4.0),
 }
 LABELS = {"attenuation": "Filament light loss", "color_layers": "Color layers", "color_pixel": "Color pixel size"}
-# Print time in minutes = per_path * grams / layer height + per_layer * layers + fixed.
-# Grams over layer height follows the length of line laid down. The numbers are fitted to OrcaSlicer 2.5.0
-# slices of eleven designs on the X1 Carbon profile with the settings this plugin stores on the object:
-# upright prints land within about 5 percent, prints lying flat within about 15 percent.
+# Print time in minutes = the sum of each coefficient times its feature (see print_features). Fitted with
+# tools/fit_print_time.py to OrcaSlicer 2.5.2 slices of the photos in tests/inapp/fit, on the X1 Carbon profile
+# with the settings this plugin stores on the object; tests/test_print_time.py guards the worst error.
+# Upright, a layer is one row of the picture: its walls follow the row's zigzag. Lying flat, a layer is a
+# thickness contour: walls run along every contour, and the whole area gets slow top and bottom surfaces.
 PRINT_TIME_MODEL = {
-    relief.UPRIGHT: (0.475, 0.0184, 6.5),
-    relief.FLAT_PRINT: (0.30, 0.0, 9.6),
+    relief.UPRIGHT: {"line": 0.45749, "zigzag": 0.0026337, "fixed": -13.239},
+    relief.FLAT_PRINT: {"line": 0.050644, "contours": 0.00068472, "area": 0.005824, "fixed": 13.344},
 }
 
 # A color print changes filament about once on every layer of the color bands that holds a color, plus once
@@ -356,26 +359,66 @@ def stats(design: relief.Design, field) -> dict:
     used = [vertex for vertex, flag in enumerate(field.used) if flag]
     xs = [field.xs[v] for v in used]
     ys = [field.ys[v] for v in used]
-    cell_area = field.column_spacing * field.row_spacing
-    volume = cell_area * sum(field.front[v] + field.back[v] for v in used)
+    volume = material_volume(design, field)
     black = optics.black_level(design.filament, design.thin, design.thick)
     grams = volume / CUBIC_MM_PER_CM3 * FILAMENT_DENSITY
     return {
         "width_mm": round(_printed_width(design, max(xs) - min(xs)), 1),
         "height_mm": round(max(ys) - min(ys), 1),
         "grams": round(grams, 1),
-        "minutes": round(print_minutes(design, grams, max(ys) - min(ys))),
+        "minutes": round(print_minutes(design, print_features(design, field, grams))),
         "contrast_ratio": round(1 / black, 1),
         "inside_mm": round(design.inside_diameter(), 1) if design.form == relief.CYLINDER else None,
         "base_ring": design.base_ring,
     }
 
 
-def print_minutes(design: relief.Design, grams: float, upright_height: float) -> float:
-    """A rough print time from the filament and the number of layers; see PRINT_TIME_MODEL."""
-    per_path, per_layer, fixed = PRINT_TIME_MODEL[design.orientation]
-    layers = upright_height / design.layer_height if design.orientation == relief.UPRIGHT else 0.0
-    return per_path * grams / design.layer_height + per_layer * layers + fixed
+def _variation(thickness, used, axis: int) -> float:
+    """The summed thickness steps between neighboring samples along one axis, where both samples are plastic."""
+    steps = np.abs(np.diff(thickness, axis=axis))
+    both = np.logical_and(np.delete(used, 0, axis=axis), np.delete(used, -1, axis=axis))
+    return float(steps[both].sum())
+
+
+def print_features(design: relief.Design, field, grams: float) -> dict:
+    """What the print time depends on, from a field's thickness; the names match PRINT_TIME_MODEL."""
+    grid = (field.rows, field.columns)
+    thickness = (np.asarray(field.front, dtype=float) + np.asarray(field.back, dtype=float)).reshape(grid)
+    used = np.frombuffer(bytes(field.used), dtype=np.uint8).reshape(grid).astype(bool)
+    along_rows = _variation(thickness, used, axis=1) * field.row_spacing
+    along_columns = _variation(thickness, used, axis=0) * field.column_spacing
+    return {
+        "line": grams / design.layer_height,  # follows the length of line laid down
+        "zigzag": along_rows / design.layer_height,
+        "contours": (along_rows + along_columns) / design.layer_height,  # every layer's outline, summed
+        "area": float(used.sum()) * field.column_spacing * field.row_spacing,
+        "fixed": 1.0,
+    }
+
+
+def minutes_from_features(orientation: str, features: dict) -> float:
+    return sum(coefficient * features[name] for name, coefficient in PRINT_TIME_MODEL[orientation].items())
+
+
+def material_volume(design: relief.Design, field) -> float:
+    """Cubic mm of plastic. A curved form bends the lattice around radius R: plastic reaching `inward` mm inside
+    it and `outward` mm outside it fills (outward + inward) * (1 + (outward - inward) / 2R) per unit of lattice
+    area, because the inner side is shorter around. Inward relief puts the thick side inside."""
+    front = np.asarray(field.front, dtype=float)
+    back = np.asarray(field.back, dtype=float)
+    used = np.frombuffer(bytes(field.used), dtype=np.uint8).astype(bool)
+    depth = front + back
+    if design.form != relief.FLAT_PANEL:
+        span = field.xs[field.index(field.columns - 1, 0)] - field.xs[0]
+        radius = relief.arc_radius(design, span)
+        inward, outward = (front, back) if design.relief_inside else (back, front)
+        depth = depth * (1 + (outward - inward) / (2 * radius))
+    return float(depth[used].sum()) * field.column_spacing * field.row_spacing
+
+
+def print_minutes(design: relief.Design, features: dict) -> float:
+    """A rough print time; see PRINT_TIME_MODEL."""
+    return minutes_from_features(design.orientation, features)
 
 
 def _printed_width(design: relief.Design, lattice_width: float) -> float:

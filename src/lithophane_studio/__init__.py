@@ -1,6 +1,8 @@
 """Lithophane Studio for OrcaSlicer 2.5."""
+import datetime
 import json
 import os
+import re
 import threading
 
 import orca
@@ -28,6 +30,68 @@ APPLY_JOIN_SECONDS = 2.0
 NO_PRESET_TEXT = "no process preset is selected"
 APPLY_REFUSED_TEXT = "the lithophane sets this itself, so change it on the object"
 APPLY_CANCELED = {"type": "apply_canceled"}
+
+
+# How the tab protects a project with unsaved changes, which OrcaSlicer replaces when the tab adds a model:
+# WARN says so, with Continue or Cancel; SAVE_COPY also offers to save a copy of the project first.
+# The owner chose SAVE_COPY for the first release on 2026-12-22; WARN stays one constant away.
+WARN, SAVE_COPY = "warn", "save_copy"
+UNSAVED_PROTECTION = SAVE_COPY
+COPY_SUFFIX = ".3mf"  # export_3mf_copy only writes paths with this ending
+COPY_NAME = "{project} before Lithophane {stamp}"
+COPY_STAMP = "%Y-%m-%d %H-%M"
+UNTITLED = "Untitled"
+# The plugin's file guard refuses paths that contain these, so such a project name is not used in a copy's name.
+GUARDED_NAME_PARTS = ("conf", "cert", "secret")
+FIRST_REPEAT = 2
+COPIES_KEPT = 10  # older copies are deleted after a new one is saved
+# Exactly the names copy_path writes, with or without its " (2)" repeat number, so no other file is ever deleted.
+COPY_PATTERN = re.compile(r"^.+ before Lithophane \d{4}-\d{2}-\d{2} \d{2}-\d{2}(?: \(\d+\))?\.3mf$")
+
+
+def copy_path(folder: str, project_path: str, now: datetime.datetime) -> str:
+    """A new file for a copy of the project, never an existing one: "<project> before Lithophane <time>.3mf"."""
+    project = os.path.splitext(os.path.basename(project_path))[0] if project_path else UNTITLED
+    if not project or any(part in project.lower() for part in GUARDED_NAME_PARTS):
+        project = UNTITLED
+    stem = COPY_NAME.format(project=project, stamp=now.strftime(COPY_STAMP))
+    path, repeat = os.path.join(folder, stem + COPY_SUFFIX), FIRST_REPEAT
+    while os.path.exists(path):
+        path = os.path.join(folder, f"{stem} ({repeat}){COPY_SUFFIX}")
+        repeat += 1
+    return path
+
+
+def prune_copies(folder: str) -> None:
+    """Keeps the newest COPIES_KEPT copies in `folder` and deletes older ones. A delete that fails is skipped, since
+    tidying up must never stop an add."""
+    try:
+        names = [name for name in os.listdir(folder) if COPY_PATTERN.match(name)]
+    except OSError:
+        return
+    newest_first = sorted(names, key=lambda name: (os.path.getmtime(os.path.join(folder, name)), name), reverse=True)
+    for name in newest_first[COPIES_KEPT:]:
+        try:
+            os.remove(os.path.join(folder, name))
+        except OSError:
+            pass  # in use or already gone; the next save tries again
+
+
+def save_project_copy() -> str:
+    """Writes the open project, unsaved changes included, to a new file in the plugin's folder; UI thread only.
+
+    The plugin's folder needs no permission prompt (see DECISIONS.md). OrcaSlicer leaves the project's name and saved
+    state as they are. Raises ValueError with a plain sentence when no copy was written, so nothing gets added."""
+    plater = orca.host.plater()
+    path = copy_path(orca.host.plugin.storage(), plater.project_path() or "", datetime.datetime.now())
+    try:
+        written = plater.export_3mf_copy(path)
+    except Exception as error:  # the host reports a missing 3D view, a refused path or a disk error this way
+        raise ValueError(f"Could not save a copy of the project, so nothing was added: {error}") from error
+    if written is False or not os.path.isfile(path):
+        raise ValueError("Could not save a copy of the project, so nothing was added: OrcaSlicer did not write the file.")
+    prune_copies(os.path.dirname(path))
+    return path
 
 
 def storage_path(name):
@@ -141,6 +205,18 @@ def running_version():
         return str(orca.host.app_info()["version"])
     except (RuntimeError, KeyError):
         return UNKNOWN_VERSION
+
+
+def project_has_unsaved_changes() -> bool:
+    """Whether the open project or its presets have unsaved changes. OrcaSlicer takes the tab's file the way it
+    takes one from a second OrcaSlicer: with unsaved changes it asks to save and then opens a new project, so the
+    models on the plate go. UI thread only. An unreadable state counts as clean, so adding still works as before."""
+    try:
+        plater = orca.host.plater()
+        return bool(plater.is_project_dirty() or plater.is_presets_dirty())
+    except (AttributeError, RuntimeError) as error:
+        print(f"Lithophane Studio: could not read whether the project has unsaved changes: {error}")
+        return False
 
 
 def require_supported_nozzle():
@@ -384,11 +460,15 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         else:
             image = gray_image(data["image"])
             make_parts = single_part(LITHOPHANE_NAME, design, lambda: relief.build_field(design, image))
+        if self._asks_first(data):
+            return
         write_job(data["params"])
         self._start_build(LITHOPHANE_NAME, make_parts, settings.per_object(design))
 
-    def _strip(self, _data):
+    def _strip(self, data):
         require_supported_nozzle()
+        if self._asks_first(data):
+            return
         strip = calibration.StripDesign()
         design = strip.as_design()
         make_parts = single_part(STRIP_NAME, design, lambda: calibration.build_strip_field(strip))
@@ -399,6 +479,8 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         require_supported_nozzle()
         design = job.design_from({**data["params"], "color_mode": True})
         _settings, palette = job.color_from(data["params"])
+        if self._asks_first(data):
+            return
         self._start_build(COLOR_STRIP_NAME, lambda: color.strip_parts(palette, design.layer_height), settings.per_object(design))
 
     def _fit_color(self, data):
@@ -411,6 +493,21 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
             for name, filament in zip(job.COLOR_NAMES, fitted.colors)
         }
         self.post_message({"type": "color_values", "values": values})
+
+    def _asks_first(self, data) -> bool:
+        """True, after telling the page, when the user should hear that the add will replace the project.
+
+        With "save a copy and add" chosen, the copy is written here, before anything is built or sent."""
+        if data.get("save_copy"):
+            self.post_message({"type": "copy_saved", "path": save_project_copy()})
+            return False
+        if data.get("confirmed") or not project_has_unsaved_changes():
+            return False
+        warning = {"type": "unsaved", "cmd": data.get("cmd")}
+        if UNSAVED_PROTECTION == SAVE_COPY:
+            warning["form"] = SAVE_COPY
+        self.post_message(warning)
+        return True
 
     def _start_build(self, name, make_parts, object_settings):
         """A large panel takes half a minute, so the build leaves the UI thread.

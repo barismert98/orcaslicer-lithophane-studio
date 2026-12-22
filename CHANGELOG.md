@@ -1,6 +1,20 @@
 # Changelog
 
-## 2.2.1
+## 2.2.4
+- With unsaved changes, the tab now offers three choices before adding: "Save a copy and add" first writes the open project, unsaved changes included, to a new .3mf in the plugin's folder and then adds the lithophane; "Add without saving" adds it straight away; "Cancel" adds nothing.
+- After saving a copy, the tab shows where the copy went, as a full path you can select and copy. OrcaSlicer still asks whether to save the project; No is safe once the copy is saved.
+- Only the ten newest copies are kept; older ones are deleted after each new copy, and no other file in the folder is touched.
+
+## 2.2.3
+- Before adding to a project with unsaved changes, the tab now says that OrcaSlicer will ask to save first and then open the lithophane as a new project, so the models on the plate will not stay. The calibration strips ask the same way.
+- The note after adding no longer says to arrange the lithophane clear of other parts: OrcaSlicer opens it as a new project.
+
+## 2.2.2
+- The print time estimate now follows how busy the picture is, refitted to OrcaSlicer slices of sixteen varied photos and forms. The 80 mm portrait that read 19 percent low is now within 1 percent; upright prints land within 5 percent and prints lying flat within 5 percent.
+- The filament of curved panels and lamps now counts the inside of the bend as shorter around. A lamp with the relief inward read 7 percent high, and 9 percent with a base ring; both are now within 3 percent of the slicer.
+
+## 2.2.1 (2026-12-11)
+- First public version. Published on Orca Cloud (review: Low risk) and on GitHub as release v2.2.1.
 - On a curved panel with a hanging loop or strap slot, the tab now says that OrcaSlicer warns about a floating cantilever there, because the opening's top prints as a curved bridge, and that Round tab avoids it.
 - New logo: the lit window with the pine, in the blue, cream and coral shared by the plugin family.
 

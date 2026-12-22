@@ -9,6 +9,12 @@ from __future__ import annotations
 
 import sys
 
+# Loaded with the module, never inside add_to_plate: run from the build thread, a late import opens files that
+# OrcaSlicer's audit hook takes for the plugin opening a file, and it asks the user for permission.
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
 WM_COPYDATA = 0x004A
 _MARK = "Instance_Hash_Minor"
 _COPYDATA_ID = 1
@@ -30,8 +36,6 @@ def add_to_plate(path: str) -> bool:
     """True when the message was delivered; the load itself then happens on the UI queue."""
     if sys.platform != "win32":
         return False
-    import ctypes
-    from ctypes import wintypes
 
     class CopyData(ctypes.Structure):
         _fields_ = [

@@ -55,13 +55,12 @@ Press **Subscribe** on this page, sign in to OrcaSlicer 2.5.0 or later with the 
 ### Notes
 - Made for a 0.4 mm nozzle and white PLA. Other colors absorb light differently.
 - Color mode is made for ordinary cyan, magenta and yellow PLA in 0.08 mm layers, which the tab picks when color is turned on. It needs a 0.2 mm first layer and the prime tower on, and the tab checks both. A color print changes filament on most of its first layers, so it takes longer than a white one.
-- Adding after Apply: Apply leaves the project modified. If you then add a lithophane, OrcaSlicer first asks whether to save the project, then whether to save or discard the changed preset values, and opens the new model as a new project, so the models already on the plate are removed. To avoid it, add all your lithophanes first and press Apply after the last one. If you need to add another later, save the project first so the models on the plate can be opened again, then answer No to saving the project and Save to the preset values to keep the applied settings.
+- Adding from the tab opens the lithophane in OrcaSlicer as a new project, so the models already on the plate are removed. When the project has unsaved changes, the tab first offers to save a copy of it. "Save a copy and add" writes the project, unsaved changes included, to a new .3mf in the plugin's own folder, keeps the newest ten copies there, and shows the copy's path. "Add without saving" and "Cancel" are offered too. OrcaSlicer then asks whether to save the project, where No is safe once the copy is saved, and whether to keep the changed preset values: answer Save to keep the applied settings. Seen in OrcaSlicer 2.5.3.
 - On a curved panel, a hanging loop or strap slot prints the top of its opening as a curved bridge, and OrcaSlicer warns about a floating cantilever. The tab says so; Round tab avoids it.
 - A keychain prints lying flat, so it shows whole layers of thickness rather than smooth tone. The preview draws those steps.
 - A printed lithophane takes hours: a 100 mm panel at 0.12 mm layers took OrcaSlicer's estimate about 3 hours. The tab's print time is a rough guide; the slicer's estimate is the one to trust.
 - Adding to the plate automatically is Windows only. Elsewhere, the tab shows the file to import.
 - A plugin cannot choose the plate type, so set Bed type in Prepare. The tab warns when it is not the Cool Plate SuperTack.
-- A model lands in the middle of the plate, so arrange it clear of anything already there.
 - Installs numpy and manifold3d. OrcaSlicer asks once for permission to run a background thread, so the slicer stays usable while a model is built.
 - Pictures are processed on your computer and nothing is uploaded.
 - Free and open source, GPL-3.0-or-later. Source, issues and releases on GitHub: [barismert98/orcaslicer-lithophane-studio](https://github.com/barismert98/orcaslicer-lithophane-studio)
