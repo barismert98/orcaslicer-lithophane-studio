@@ -6,7 +6,7 @@ stops calling them estimates.
 """
 
 VALUES_ARE_MEASURED = False
-SOURCE_NOTE = "These light values are estimates for white PLA, to be refined in updates. A real print can look different."
+SOURCE_NOTE = "An estimate for white PLA. A real print can look different."
 FILAMENT_NAME = "White PLA"
 
 # Light lost per millimeter for red, green and blue, in T(t) = exp(-k * t^stretch).

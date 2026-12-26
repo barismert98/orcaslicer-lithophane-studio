@@ -8,7 +8,7 @@ import threading
 import orca
 
 from . import plate
-from .core import calibration, color, filament_values, job, mesh, plate_file, relief, settings, suggestions
+from .core import calibration, color, filament_values, job, mesh, placement, plate_file, relief, settings, suggestions
 from .core.image import GrayImage, RgbImage
 from .ui import PAGE_HTML
 
@@ -16,12 +16,13 @@ JOB_FILE = "job.json"
 LITHOPHANE_NAME = "lithophane"
 STRIP_NAME = "calibration_strip"
 COLOR_STRIP_NAME = "color_strip"
+OWN_NAMES = (LITHOPHANE_NAME, STRIP_NAME, COLOR_STRIP_NAME)
 COLOR_CHANNELS_SENT = 3  # the tab sends a color picture as red, green and blue bytes
 FITTED_DIGITS = 3
 SUPPORTED_NOZZLE = 0.4
 NOZZLE_TOLERANCE = 0.001
 TARGET_PRINTER = "Bambu Lab X1 Carbon"
-DEFAULT_BED_CENTER = (128.0, 128.0)
+DEFAULT_BED = (0.0, 0.0, 256.0, 256.0)  # mm, for a preset without a printable area
 UNKNOWN_VERSION = "2.5.0"
 CONFIRM_TITLE = "Lithophane Studio"
 CONFIRM_YES = "yes"
@@ -32,11 +33,6 @@ APPLY_REFUSED_TEXT = "the lithophane sets this itself, so change it on the objec
 APPLY_CANCELED = {"type": "apply_canceled"}
 
 
-# How the tab protects a project with unsaved changes, which OrcaSlicer replaces when the tab adds a model:
-# WARN says so, with Continue or Cancel; SAVE_COPY also offers to save a copy of the project first.
-# The owner chose SAVE_COPY for the first release on 2026-12-22; WARN stays one constant away.
-WARN, SAVE_COPY = "warn", "save_copy"
-UNSAVED_PROTECTION = SAVE_COPY
 COPY_SUFFIX = ".3mf"  # export_3mf_copy only writes paths with this ending
 COPY_NAME = "{project} before Lithophane {stamp}"
 COPY_STAMP = "%Y-%m-%d %H-%M"
@@ -134,7 +130,69 @@ def printer_state():
         "first_layer": job.first_number(preset_value("initial_layer_print_height")),
         "color_first_layer": color.FIRST_LAYER_HEIGHT,
         "tower_on": prime_tower_on(),
+        "plate": plate_state(),
     }
+
+
+def plate_objects() -> list:
+    """The models in the open project; empty when OrcaSlicer cannot list them. UI thread only."""
+    try:
+        return list(orca.host.model().objects())
+    except (AttributeError, RuntimeError) as error:
+        print(f"Lithophane Studio: could not read the models on the plate: {error}")
+        return []
+
+
+def plate_state() -> dict:
+    """What the page needs to know about the project.
+
+    `own` is the number of the newest model this plugin made, 0 without one. A new add always gets a higher number,
+    so it tells our model from any other that appears. `shared` and `overlapping` are about that same model.
+    """
+    models = plate_objects()
+    own = newest_own_model(models)
+    own_box = own and standing_box(own)
+    others = [box for box in (standing_box(model) for model in models if model is not own) if box] if own_box else []
+    bed = bed_box()
+    return {
+        "models": len(models), "unsaved": project_has_unsaved_changes(), "own": model_number(own) if own else 0,
+        "shared": any(placement.plate_cell(box, bed) == placement.plate_cell(own_box, bed) for box in others),
+        # OrcaSlicer moves every file imported as geometry to the middle of the bed, whatever place the file asks for,
+        # so a second model lands on the first and only the user can move it.
+        "overlapping": any(placement.overlap(own_box, box) for box in others),
+    }
+
+
+def model_number(model_object) -> int:
+    """OrcaSlicer's own number for a model, which only goes up; 0 when it cannot tell. UI thread only."""
+    try:
+        return int(model_object.id())
+    except (AttributeError, RuntimeError) as error:
+        print(f"Lithophane Studio: could not read a model's number: {error}")
+        return 0
+
+
+def newest_own_model(models: list):
+    own = [model for model in models if getattr(model, "name", "") in OWN_NAMES]
+    return max(own, key=model_number, default=None)
+
+
+def standing_box(model_object):
+    """The room a model takes on the bed, or None when OrcaSlicer cannot tell. UI thread only."""
+    try:
+        box = model_object.bounding_box()
+        return (box.min[0], box.min[1], box.max[0], box.max[1]) if box.defined else None
+    except (AttributeError, RuntimeError) as error:
+        print(f"Lithophane Studio: could not read where a model stands: {error}")
+        return None
+
+
+def bed_box() -> tuple:
+    return placement.area_box(preset_value("printable_area")) or DEFAULT_BED
+
+
+def bed_middle() -> tuple:
+    return placement.middle_of(bed_box())
 
 
 def prime_tower_on():
@@ -208,9 +266,11 @@ def running_version():
 
 
 def project_has_unsaved_changes() -> bool:
-    """Whether the open project or its presets have unsaved changes. OrcaSlicer takes the tab's file the way it
-    takes one from a second OrcaSlicer: with unsaved changes it asks to save and then opens a new project, so the
-    models on the plate go. UI thread only. An unreadable state counts as clean, so adding still works as before."""
+    """Whether the open project or its presets have unsaved changes; the page then offers to save a copy first.
+
+    What OrcaSlicer does with the tab's file depends on its own load setting: it may add the model, ask, or open the
+    file as a new project, and only the last one asks to save. No plugin call tells which one is set, so the tab does
+    not claim to know. UI thread only. An unreadable state counts as clean."""
     try:
         plater = orca.host.plater()
         return bool(plater.is_project_dirty() or plater.is_presets_dirty())
@@ -273,6 +333,18 @@ def build_and_place(name, make_parts, object_settings, path, center, version):
     }
 
 
+def run_on_thread(work, *arguments):
+    """Starts `work` on a thread and returns the thread. Where OrcaSlicer refuses threads it runs right here, slower but
+    complete, and returns None."""
+    thread = threading.Thread(target=work, args=arguments, daemon=True)
+    try:
+        thread.start()
+    except PermissionError:
+        work(*arguments)
+        return None
+    return thread
+
+
 class LithophanePage(orca.pages.PagesPluginCapabilityBase):
     worker = None  # the thread building a model, so only one runs at a time
     preview_worker = None  # the thread drawing previews
@@ -308,15 +380,16 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         try:
             handler(data)
         except (ValueError, OSError) as error:
-            self.post_message({"type": "error", "cmd": data.get("cmd"), "message": str(error)})
+            self.post_message({"type": "error", "cmd": data.get("cmd"), "request": data.get("request"), "message": str(error)})
         except Exception as error:
-            self.post_message({"type": "error", "cmd": data.get("cmd"), "message": f"Something went wrong: {error}"})
+            self.post_message({"type": "error", "cmd": data.get("cmd"), "request": data.get("request"), "message": f"Something went wrong: {error}"})
             raise
 
     def _init(self, _data):
         self.post_message({
             "type": "init",
             "params": job.opening_params(read_job()),
+            "standard": job.default_params(),
             "printer": printer_state(),
             "suggestions": suggestion_messages(),
             "values_measured": filament_values.VALUES_ARE_MEASURED,
@@ -365,8 +438,7 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         if answer != CONFIRM_YES:
             self.post_message(APPLY_CANCELED)
             return
-        self.apply_worker = threading.Thread(target=self._write_preset, args=(row,), daemon=True)
-        self.apply_worker.start()
+        self.apply_worker = run_on_thread(self._write_preset, row)
 
     def _write_preset(self, row):
         try:
@@ -384,7 +456,7 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         design = job.design_from(data["params"])
         if not data.get("image"):
             raise ValueError("Pick a picture to see the preview.")
-        request = {"design": design, "printer": printer_state(), "color": None}
+        request = {"number": data.get("request"), "design": design, "printer": printer_state(), "color": None}
         if data["params"].get("color_mode"):
             request.update(image=color_image(data["image"]), color=job.color_from(data["params"]))
         else:
@@ -394,8 +466,7 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
             if self._preview_running:
                 return
             self._preview_running = True
-        self.preview_worker = threading.Thread(target=self._draw_previews, daemon=True)
-        self.preview_worker.start()
+        self.preview_worker = run_on_thread(self._draw_previews)
 
     def _next_preview(self):
         """Takes the newest request, or marks the thread finished when there is none."""
@@ -419,35 +490,45 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
             try:
                 self._draw_stages(request)
             except (ValueError, OSError) as error:
-                self.post_message({"type": "error", "cmd": "preview", "message": str(error)})
+                self._post_preview_error(request, str(error))
             except Exception as error:
-                self.post_message({"type": "error", "cmd": "preview", "message": f"Could not draw the preview: {error}"})
+                self._post_preview_error(request, f"Could not draw the preview: {error}")
             request = self._next_preview()
+
+    def _post_preview_error(self, request, message):
+        self.post_message({"type": "error", "cmd": "preview", "request": request["number"], "message": message})
 
     def _draw_stages(self, request):
         stages = job.preview_stages(request["design"])
-        for index, stage in enumerate(stages):
-            if index and self._superseded():
+        for stage in stages:
+            drawn = self._drawn_preview(request, stage)
+            if drawn is None:
                 return
-            self._post_preview(request, stage, index == len(stages) - 1)
+            name = "final" if stage is stages[-1] else "quick"
+            self.post_message({
+                "type": "preview",
+                "request": request["number"],
+                "stage": name,
+                "settings": settings.recommended(request["design"]),
+                "printer": request["printer"],
+                **drawn,
+            })
 
-    def _post_preview(self, request, stage, final):
+    def _drawn_preview(self, request, stage):
+        """The picture and its numbers, or None as soon as a newer request makes them useless."""
         if request["color"] is None:
             field = relief.build_field(stage, request["image"])
-            shown, numbers = job.preview_payload(stage, field), job.stats(request["design"], field)
+            draw_picture = lambda: job.preview_payload(stage, field)
+            read_numbers = lambda: job.stats(request["design"], field)
         else:
             color_settings, palette = request["color"]
             color_plan, field = color.sketch(stage, request["image"], palette, color_settings)
-            shown = job.color_preview_payload(stage, color_plan, field, palette)
-            numbers = job.color_stats(request["design"], color_plan, field)
-        self.post_message({
-            "type": "preview",
-            "stage": "final" if final else "quick",
-            "preview": shown,
-            "stats": numbers,
-            "settings": settings.recommended(request["design"]),
-            "printer": request["printer"],
-        })
+            draw_picture = lambda: job.color_preview_payload(stage, color_plan, field, palette)
+            read_numbers = lambda: job.color_stats(request["design"], color_plan, field)
+        if self._superseded():
+            return None
+        drawn = {"preview": draw_picture(), "stats": read_numbers()}
+        return None if self._superseded() else drawn
 
     def _add(self, data):
         require_supported_nozzle()
@@ -460,15 +541,13 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         else:
             image = gray_image(data["image"])
             make_parts = single_part(LITHOPHANE_NAME, design, lambda: relief.build_field(design, image))
-        if self._asks_first(data):
-            return
+        self._save_copy_if_asked(data)
         write_job(data["params"])
         self._start_build(LITHOPHANE_NAME, make_parts, settings.per_object(design))
 
     def _strip(self, data):
         require_supported_nozzle()
-        if self._asks_first(data):
-            return
+        self._save_copy_if_asked(data)
         strip = calibration.StripDesign()
         design = strip.as_design()
         make_parts = single_part(STRIP_NAME, design, lambda: calibration.build_strip_field(strip))
@@ -479,8 +558,7 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         require_supported_nozzle()
         design = job.design_from({**data["params"], "color_mode": True})
         _settings, palette = job.color_from(data["params"])
-        if self._asks_first(data):
-            return
+        self._save_copy_if_asked(data)
         self._start_build(COLOR_STRIP_NAME, lambda: color.strip_parts(palette, design.layer_height), settings.per_object(design))
 
     def _fit_color(self, data):
@@ -494,20 +572,10 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         }
         self.post_message({"type": "color_values", "values": values})
 
-    def _asks_first(self, data) -> bool:
-        """True, after telling the page, when the user should hear that the add will replace the project.
-
-        With "save a copy and add" chosen, the copy is written here, before anything is built or sent."""
+    def _save_copy_if_asked(self, data):
+        """With "Save a copy and add" the copy is written here, before anything is built or sent."""
         if data.get("save_copy"):
             self.post_message({"type": "copy_saved", "path": save_project_copy()})
-            return False
-        if data.get("confirmed") or not project_has_unsaved_changes():
-            return False
-        warning = {"type": "unsaved", "cmd": data.get("cmd")}
-        if UNSAVED_PROTECTION == SAVE_COPY:
-            warning["form"] = SAVE_COPY
-        self.post_message(warning)
-        return True
 
     def _start_build(self, name, make_parts, object_settings):
         """A large panel takes half a minute, so the build leaves the UI thread.
@@ -516,10 +584,8 @@ class LithophanePage(orca.pages.PagesPluginCapabilityBase):
         """
         if self.worker is not None and self.worker.is_alive():
             raise ValueError("Still building the last model. Try again when it has finished.")
-        center = job.bed_center(preset_value("printable_area"), DEFAULT_BED_CENTER)
-        arguments = (name, make_parts, object_settings, storage_path(f"{name}.3mf"), center, running_version())
-        self.worker = threading.Thread(target=self._build, args=arguments, daemon=True)
-        self.worker.start()
+        arguments = (name, make_parts, object_settings, storage_path(f"{name}.3mf"), bed_middle(), running_version())
+        self.worker = run_on_thread(self._build, *arguments)
 
     def _build(self, *arguments):
         try:

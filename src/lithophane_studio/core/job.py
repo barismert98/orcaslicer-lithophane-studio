@@ -433,12 +433,3 @@ def first_number(value):
     """The first number in a preset value, which may be a list or a comma-joined string."""
     match = re.search(r"[\d.]+", str(value)) if value is not None else None
     return float(match.group()) if match else None
-
-
-def bed_center(printable_area, fallback: tuple) -> tuple:
-    """The middle of a preset's printable area, such as "0x0,256x0,256x256,0x256"."""
-    corners = re.findall(r"([-\d.]+)x([-\d.]+)", str(printable_area or ""))
-    if not corners:
-        return fallback
-    xs, ys = [float(x) for x, _ in corners], [float(y) for _, y in corners]
-    return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2

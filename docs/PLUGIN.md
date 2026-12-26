@@ -7,8 +7,8 @@ Pick a picture, see how it should look lit from behind, and send the model to th
 Press **Subscribe** on this page, sign in to OrcaSlicer 2.5.0 or later with the same account, then activate the plugin on the Plugins tab. The **Lithophane Studio** tab then appears.
 
 ### How to use
-1. Open the Lithophane Studio tab and choose a picture. Drag it to position it, scroll to zoom.
-2. Choose the shape, the size, the form and how the panel is printed. A preview appears at once and sharpens after a few seconds.
+1. Open the Lithophane Studio tab and choose, drop or paste a photo. Drag it to position it, scroll to zoom.
+2. Say what you are making: a flat panel, a curved panel, a lamp or a keychain. Pick a shape and a size. The lit preview appears at once and sharpens after a few seconds.
 3. Press **Add lithophane to plate**. If OrcaSlicer asks, choose Import geometry only.
 4. In Prepare, set Bed type to the plate on your printer and load white PLA.
 5. If the tab lists print settings to change, press Apply on each one you want, then save the preset.
@@ -21,7 +21,7 @@ Press **Subscribe** on this page, sign in to OrcaSlicer 2.5.0 or later with the 
 - A lamp can stand on a base ring with a round opening, which carries a small light such as an LED tealight and gives the print a wide first layer.
 - A keyring: a hole in the corner, a hole inside, a round tab, a hanging loop or a strap slot, with a 4, 5 or 6 mm hole on the left, right or top. The hole always keeps 3 mm of plastic between it and the picture.
 - Square and rectangle frames can have round, chamfered or sharp corners.
-- Eight keychain shapes: heart, star, flower, cloud, drop, shield, bone and paw. **Make it a keychain** sets the usual size, a round tab on top and printing lying flat, so no foot is left on it.
+- Eight keychain shapes: heart, star, flower, cloud, drop, shield, bone and paw. Choosing **Keychain** sets the usual size, a round tab on top and printing lying flat, so no foot is left on it.
 - Upright printing with a foot built into the model, so a tall thin panel has a wide base on the plate. A flat panel can also print lying flat; curved panels and lamps always print upright.
 - Each tone becomes the thickness that passes the matching share of the light, so midtones are worked out from how light fades in plastic.
 - Limits how far each layer can overhang the one below, and keeps the brightest areas thick enough for two nozzle lines.
@@ -47,15 +47,17 @@ Press **Subscribe** on this page, sign in to OrcaSlicer 2.5.0 or later with the 
 
 ### What has been checked, and what is still an estimate
 - Every model is tested for a closed surface before it is written.
-- Inside OrcaSlicer 2.5.2 with a Bambu Lab X1 Carbon profile and a 0.4 mm nozzle, each of these was added from the tab and sliced: a lamp with the relief outward on a base ring, a curved panel with the relief inward and a hanging loop, a heart keychain with a round tab, and a color lithophane, which arrived as four parts on AMS slots 1 to 4. The lamp and the curved panel showed their wrapped preview. Apply was checked there with Yes and No.
-- Lithophanes made with the tab have been printed on a Bambu Lab X1 Carbon and came out well. Lamps, curved panels, keychains and color mode have not been printed yet.
+- Version 2.3.0 was checked inside OrcaSlicer 2.5.3 with a Bambu Lab X1 Carbon profile and a 0.4 mm nozzle. A lamp on a base ring was added from the tab and sliced: OrcaSlicer's estimate was 16 h 15 min and 124 g, where the tab said about 16 h and 127 g. A second lithophane and a color lithophane were added to a plate that already had a model, a copy of the project was saved before an add, and an add was canceled.
+- Curved panels and keychains were added and sliced with earlier versions, in OrcaSlicer 2.5.2. In 2.3.0, their previews were checked in OrcaSlicer and the models by automatic tests.
+- Flat white lithophanes made with earlier versions have been printed on a Bambu Lab X1 Carbon and came out well. Nothing has been printed with 2.3.0 yet, and lamps, curved panels, keychains and color mode have not been printed at all.
 - The light values of the filament are theoretical estimates, and the preview depends on them, so a real print can look different. They will be refined in updates, and the tab says so while they are estimates.
 - The light values of the cyan, magenta and yellow filaments are estimates too, so a color print can look different from its preview until you measure your own with the color strip.
 
 ### Notes
 - Made for a 0.4 mm nozzle and white PLA. Other colors absorb light differently.
-- Color mode is made for ordinary cyan, magenta and yellow PLA in 0.08 mm layers, which the tab picks when color is turned on. It needs a 0.2 mm first layer and the prime tower on, and the tab checks both. A color print changes filament on most of its first layers, so it takes longer than a white one.
-- Adding from the tab opens the lithophane in OrcaSlicer as a new project, so the models already on the plate are removed. When the project has unsaved changes, the tab first offers to save a copy of it. "Save a copy and add" writes the project, unsaved changes included, to a new .3mf in the plugin's own folder, keeps the newest ten copies there, and shows the copy's path. "Add without saving" and "Cancel" are offered too. OrcaSlicer then asks whether to save the project, where No is safe once the copy is saved, and whether to keep the changed preset values: answer Save to keep the applied settings. Seen in OrcaSlicer 2.5.3.
+- Color mode is made for ordinary cyan, magenta and yellow PLA in 0.08 mm layers, which the tab picks when color is turned on. It needs a 0.2 mm first layer and the prime tower on, and the tab checks both. Give a color print its own plate: OrcaSlicer slices a prime tower only when every model on the plate has the same layer height. A color print changes filament on most of its first layers, so it takes longer than a white one.
+- On an empty plate, the lithophane opens without a question. With models already on the plate, OrcaSlicer asks how to open the file: Import geometry only keeps them, Open as project replaces them. An OrcaSlicer set to always open files as projects replaces them without asking. When the project has unsaved changes, "Save a copy and add" first writes it, unsaved changes included, to a new .3mf in the plugin's own folder, keeps the newest ten copies there, and shows the copy's path.
+- OrcaSlicer puts an added lithophane in the middle of the plate, even when a model is already there. The tab says when that happened; in Prepare, Shift+A moves them apart.
 - On a curved panel, a hanging loop or strap slot prints the top of its opening as a curved bridge, and OrcaSlicer warns about a floating cantilever. The tab says so; Round tab avoids it.
 - A keychain prints lying flat, so it shows whole layers of thickness rather than smooth tone. The preview draws those steps.
 - A printed lithophane takes hours: a 100 mm panel at 0.12 mm layers took OrcaSlicer's estimate about 3 hours. The tab's print time is a rough guide; the slicer's estimate is the one to trust.

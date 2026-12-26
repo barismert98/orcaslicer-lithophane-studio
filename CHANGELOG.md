@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.0
+- A new tab. The picture as it looks with a light behind it now takes most of the window and stays in view while you change things. Light on, Light off and Thickness switch what you see.
+- Start by saying what you are making: a flat panel, a curved panel, a lamp or a keychain. Each one sets the shape, the size and how it prints. Everything that could be set before is still there, folded away until you want it.
+- Drop a photo on the tab, paste it, or choose it. Until then the tab shows an example, so you can see what you will get.
+- The tab tells you what makes a photo work, and says so when yours is too small for the size you chose or is almost one tone.
+- "Back to the standard picture" undoes your changes to the contrast and gamma.
+- The warning about unsaved changes is gone. It described what happens only when OrcaSlicer is set to open every file as a project. With models on the plate, the tab now says which answer keeps them: Import geometry only. "Save a copy and add" is still there when the project has unsaved changes, and the two calibration strips offer the same.
+- After an add, the tab says that the lithophane is on the plate and what to do next. OrcaSlicer puts an added lithophane in the middle of the plate, so when it lands on another model the tab tells you, and names the key that moves them apart: Shift+A.
+- While a new picture is being worked out, the old one is dimmed. Before, the previous photo could stay on screen looking finished for several seconds, and a slow detailed preview held up the next one.
+- Trying the keychain and going back to a panel, a curved panel or a lamp brings back the shape you had, unless you picked another shape yourself.
+- In color mode with other models in the project, the tab says that a color print needs its own plate. OrcaSlicer slices a prime tower only when every model on the plate has the same layer height. The note after an add says the same, and tells "next to" from "on top of". A model on another plate is not counted.
+- After an add, the tab says "It is on your plate" only when a new lithophane really arrived. An add you cancel in OrcaSlicer is not reported as done when another model is opened later.
+- Dropping a second photo while a large first one is still being read keeps the second one.
+- A small picture without a key ring is called a panel. Only one with a key ring is called a keychain.
+- Projects and settings from earlier versions keep working.
+
 ## 2.2.4
 - With unsaved changes, the tab now offers three choices before adding: "Save a copy and add" first writes the open project, unsaved changes included, to a new .3mf in the plugin's folder and then adds the lithophane; "Add without saving" adds it straight away; "Cancel" adds nothing.
 - After saving a copy, the tab shows where the copy went, as a full path you can select and copy. OrcaSlicer still asks whether to save the project; No is safe once the copy is saved.
